@@ -1,0 +1,417 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Grimdark Tabletop — 3D table preview</title>
+<!--
+  preview3d.html — a LOOK at the board, before any of it is wired in.
+  ---------------------------------------------------------------------
+  This is a preview, not a feature. It reads data/missions/layouts.json and
+  draws it with the height model added on the terrain-height branch:
+
+      dense   wall 5", deck 3"      light  2"      exposed  0
+
+  No dependency and no build step: a 2D canvas with a yaw/pitch projection
+  and painter's-algorithm depth sorting. That is deliberate -- it answers
+  "is this worth doing" for the cost of one file, and if the answer is yes
+  the same projection can move into js/render.js, where every draw call
+  already goes through X()/Y()/S().
+
+  What it does NOT do: occlusion between overlapping boxes is by draw
+  order, not a depth buffer, so two pieces at the same depth can sort
+  wrong. There is no lighting model beyond flat shading per face. Units
+  are not drawn -- this is the table, not a game.
+-->
+<style>
+  :root { color-scheme: dark; }
+  html,body { margin:0; height:100%; background:#15171b; color:#d8d2c4;
+              font:13px/1.5 ui-sans-serif,system-ui,sans-serif; }
+  #wrap { display:flex; flex-direction:column; height:100%; }
+  header { padding:8px 12px; border-bottom:1px solid #2a2e35; display:flex;
+           gap:14px; align-items:center; flex-wrap:wrap; }
+  select,button { background:#22262d; color:#d8d2c4; border:1px solid #3a4049;
+                  border-radius:4px; padding:4px 8px; font:inherit; }
+  button:hover,select:hover { border-color:#c8a44a; }
+  canvas { flex:1; display:block; width:100%; cursor:grab; }
+  canvas.drag { cursor:grabbing; }
+  .hint { color:#8b8578; }
+  b.k { color:#c8a44a; font-weight:600; }
+</style>
+<div id="wrap">
+  <header>
+    <select id="pick"></select>
+    <label><input type="checkbox" id="flat"> flat (2D)</label>
+    <label><input type="checkbox" id="grid" checked> grid</label>
+    <label><input type="checkbox" id="units" checked> models</label>
+    <button id="reset">reset view</button>
+    <span class="hint">drag to pivot &middot; right-drag or shift-drag to pan &middot; wheel to zoom &middot;
+      <b class="k">dense</b> wall 5&quot; deck 3&quot; &middot;
+      <b class="k">light</b> 2&quot;</span>
+    <span class="hint" id="meta"></span>
+  </header>
+  <canvas id="cv"></canvas>
+</div>
+<script>
+const BOARD_W = 60, BOARD_H = 44;
+const WALL = 5, DECK = 3, LOW = 2;          // the terrain-height model
+const cv = document.getElementById('cv'), c = cv.getContext('2d');
+
+let layouts = [], cur = null;
+/* pitch 0.92 rad (53 deg) squashed the board too hard -- the far edge crowded
+   the near one and the ruins looked taller than the table was deep. 0.62 (~36
+   deg) keeps the sense of a table you are standing over while leaving the
+   footprints readable, which is what this view is for. VSCALE then stops height
+   from running away with it: at 1.0 a 5" wall reads as tall as 5" of board depth
+   seen almost edge-on, which is what "too distorted" looks like. */
+let yaw = -0.5, pitch = 0.62, zoom = 1, flat = false;
+let panX = 0, panY = 0;           // screen-space pan, in device pixels
+const VSCALE = 0.72;              // vertical exaggeration, deliberately under 1
+
+/* ---- projection: yaw about the board centre, then tilt ----
+   A point is (x, y) in board inches with z up. Yaw spins the table, pitch
+   flattens the y axis toward the horizon; at pitch 0 this is the 2D view we
+   already have, which is why "flat" is a checkbox and not a second renderer. */
+function project(x, y, z) {
+  const dx = x - BOARD_W / 2, dy = y - BOARD_H / 2;
+  const cy = Math.cos(yaw), sy = Math.sin(yaw);
+  const u = dx * cy - dy * sy;
+  const v = dx * sy + dy * cy;
+  const p = flat ? 0 : pitch;
+  const s = scale();
+  return { x: cv.width / 2 + panX + u * s,
+           y: cv.height / 2 + panY + (v * Math.cos(p) - (z || 0) * VSCALE * Math.sin(p)) * s,
+           d: v };                              // d = depth, for sorting
+}
+function scale() {
+  const fit = Math.min(cv.width / (BOARD_W * 1.35), cv.height / (BOARD_H * 1.5));
+  return fit * zoom;
+}
+
+/* corners of a rotated rect, in board inches */
+function corners(f) {
+  const hw = f.w / 2, hh = f.h / 2, r = (f.rot || 0) * Math.PI / 180;
+  const co = Math.cos(r), si = Math.sin(r);
+  return [[-hw,-hh],[hw,-hh],[hw,hh],[-hw,hh]]
+    .map(([px,py]) => ({ x: f.x + px*co - py*si, y: f.y + px*si + py*co }));
+}
+/* the deck model, matching js/engine.js: hull of the footprint, inset, and only
+   where the plate is big enough to carry a second storey */
+const DECK_MIN_AREA = 10, DECK_INSET = 0.25;
+const polyArea = pts => { let a=0; for(let i=0;i<pts.length;i++){const p=pts[i],q=pts[(i+1)%pts.length];a+=p.x*q.y-q.x*p.y;} return Math.abs(a)/2; };
+function hullOf(pts){
+  if(pts.length<4) return pts.slice();
+  const p=pts.slice().sort((a,b)=>a.x-b.x||a.y-b.y);
+  const cr=(o,a,b)=>(a.x-o.x)*(b.y-o.y)-(a.y-o.y)*(b.x-o.x);
+  const half=src=>{const out=[];for(const q of src){while(out.length>=2&&cr(out[out.length-2],out[out.length-1],q)<=0)out.pop();out.push(q);}out.pop();return out;};
+  return half(p).concat(half(p.slice().reverse()));
+}
+function insetPoly(pts,d){
+  const cx=pts.reduce((s,p)=>s+p.x,0)/pts.length, cy=pts.reduce((s,p)=>s+p.y,0)/pts.length;
+  return pts.map(p=>{const dx=cx-p.x,dy=cy-p.y,l=Math.hypot(dx,dy)||1,k=Math.min(d,l*0.4)/l;
+                     return {x:p.x+dx*k,y:p.y+dy*k};});
+}
+const WALL_JOIN = 2.0;
+function rectGap(a,b){
+  const A=corners(a),B=corners(b);
+  const segPt=(p,u,v)=>{const dx=v.x-u.x,dy=v.y-u.y,L=dx*dx+dy*dy;
+    let t=L?((p.x-u.x)*dx+(p.y-u.y)*dy)/L:0; t=Math.max(0,Math.min(1,t));
+    return Math.hypot(p.x-(u.x+dx*t), p.y-(u.y+dy*t));};
+  let best=Infinity;
+  for(let i=0;i<4;i++)for(let j=0;j<4;j++){
+    best=Math.min(best,segPt(A[i],B[j],B[(j+1)%4]));
+    best=Math.min(best,segPt(B[i],A[j],A[(j+1)%4]));}
+  return best;
+}
+/* matches js/engine.js decksOf: walls are clustered into L-groups first, and
+   each group's deck is its own outline closed by a straight line between the
+   free ends. A large plate carries two groups, so it carries two decks. */
+function decksOf(a){
+  const walls=(a.features||[]).filter(f=>f.cat==='dense');
+  const grp=walls.map((_,i)=>i);
+  const find=i=>grp[i]===i?i:(grp[i]=find(grp[i]));
+  for(let i=0;i<walls.length;i++)for(let j=i+1;j<walls.length;j++)
+    if(rectGap(walls[i],walls[j])<=WALL_JOIN) grp[find(i)]=find(j);
+  const by=new Map();
+  walls.forEach((w,i)=>{const r=find(i); if(!by.has(r)) by.set(r,[]); by.get(r).push(w);});
+  const out=[];
+  for(const set of by.values()){
+    const pts=[];
+    for(const w of set) for(const p of corners(w)) pts.push(p);
+    const h=hullOf(pts);
+    if(h.length>2 && polyArea(h)>=DECK_MIN_AREA) out.push(insetPoly(h,DECK_INSET));
+  }
+  return out;
+}
+
+const poly = (pts, fill, stroke, w) => {
+  c.beginPath();
+  pts.forEach((p,i) => i ? c.lineTo(p.x,p.y) : c.moveTo(p.x,p.y));
+  c.closePath();
+  if (fill)   { c.fillStyle = fill; c.fill(); }
+  if (stroke) { c.strokeStyle = stroke; c.lineWidth = w||1; c.stroke(); }
+};
+
+/** One extruded box: the sides that face us, then the top. */
+function box(f, h, top, side, dark) {
+  const g = corners(f);
+  const lo = g.map(p => project(p.x, p.y, 0));
+  const hi = g.map(p => project(p.x, p.y, h));
+  const faces = [];
+  for (let i = 0; i < 4; i++) {
+    const j = (i+1) % 4;
+    faces.push({ pts: [lo[i], lo[j], hi[j], hi[i]],
+                 d: (lo[i].d + lo[j].d) / 2 });
+  }
+  faces.sort((a,b) => a.d - b.d);               // far faces first
+  for (const fa of faces) poly(fa.pts, fa.d < 0 ? dark : side, '#0d0f12', 1);
+  poly(hi, top, '#0d0f12', 1);
+  return hi;
+}
+
+function draw() {
+  /* Size from the element, but never trust it to be non-zero: a canvas that is
+     flex-sized reports clientWidth 0 until layout has settled, and a 0-wide
+     canvas draws nothing while looking like a rendering bug. */
+  const dpr = window.devicePixelRatio || 1;
+  const r = cv.getBoundingClientRect();
+  const w = Math.max(320, r.width || cv.clientWidth || window.innerWidth);
+  const h = Math.max(240, r.height || cv.clientHeight || (window.innerHeight - 44));
+  cv.width = w * dpr; cv.height = h * dpr;
+  c.setTransform(dpr,0,0,dpr,0,0);
+  c.clearRect(0,0,cv.width,cv.height);
+  c.save(); c.scale(1/dpr,1/dpr);               // project() works in device px
+  if (!cur) { c.restore(); return; }
+  const e = cur.engine;
+
+  /* the felt */
+  poly([project(0,0,0), project(BOARD_W,0,0), project(BOARD_W,BOARD_H,0), project(0,BOARD_H,0)],
+       '#20252c', '#39404a', 2);
+
+  /* deployment zones */
+  const zc = ['rgba(150,60,60,.20)','rgba(60,90,140,.20)'];
+  (e.zones||[]).forEach((z,i) => poly(z.map(p => project(p.x,p.y,0)), zc[i], null));
+
+  /* 12" grid */
+  if (document.getElementById('grid').checked) {
+    c.strokeStyle = 'rgba(255,255,255,.05)';
+    for (let x = 0; x <= BOARD_W; x += 6) {
+      const a = project(x,0,0), b = project(x,BOARD_H,0);
+      c.beginPath(); c.moveTo(a.x,a.y); c.lineTo(b.x,b.y); c.stroke();
+    }
+    for (let y = 0; y <= BOARD_H; y += 6) {
+      const a = project(0,y,0), b = project(BOARD_W,y,0);
+      c.beginPath(); c.moveTo(a.x,a.y); c.lineTo(b.x,b.y); c.stroke();
+    }
+  }
+
+  /* ground plates first — they are the areas, at z=0 */
+  for (const a of e.areas) {
+    const pts = (a.poly || corners(a)).map(p => project(p.x,p.y,0));
+    poly(pts, 'rgba(214,206,186,.16)', 'rgba(214,206,186,.45)', 1.5);
+  }
+
+  /* every feature, sorted far-to-near so nearer pieces overdraw */
+  const feats = [];
+  for (const a of e.areas) for (const f of (a.features||[]))
+    feats.push({ f, area: a, d: project(f.x, f.y, 0).d });
+  for (const f of (e.orphanFeatures||[])) feats.push({ f, d: project(f.x,f.y,0).d });
+  feats.sort((p,q) => p.d - q.d);
+
+  let dense = 0, light = 0;
+  for (const { f } of feats) {
+    if (f.cat === 'dense') {
+      dense++;
+      box(f, WALL, '#3f7a58', '#2f6044', '#24503a');
+    } else if (f.cat === 'light') {
+      light++;
+      box(f, LOW, '#c98a2a', '#a86f1e', '#8a5a18');
+    } else {
+      poly(corners(f).map(p => project(p.x,p.y,0)), 'rgba(180,180,180,.25)', '#666', 1);
+    }
+  }
+
+  /* the upper storey, per RUIN rather than per wall: the hull of the footprint,
+     which is what turns an L-shaped plate into a deck a base can stand on */
+  let decks = 0;
+  for (const a of e.areas) for (const dp of decksOf(a)) {
+    decks++;
+    poly(dp.map(p => project(p.x,p.y,DECK)), 'rgba(200,164,74,.34)', 'rgba(230,196,110,.9)', 1.5);
+  }
+
+  /* the armies, if a list is loaded: far to near, so nearer models overdraw */
+  if (ARMY.length && document.getElementById('units').checked) {
+    const shown = ARMY.slice().sort((a,b) => project(a.x,a.y,0).d - project(b.x,b.y,0).d);
+    for (const m of shown) {
+      const z = deckUnder(m.x, m.y) ? DECK : 0;
+      model(m.x, m.y, z, m.r, m.h,
+            m.p ? '#8fb4d8' : '#d88f8f', m.p ? '#5d7fa4' : '#a45d5d');
+    }
+  }
+
+  /* objectives — a 40mm marker, drawn last so it is never buried */
+  for (const a of e.areas) {
+    if (!a.objective) continue;
+    const r = 0.79;                                  // 40mm in inches
+    const ring = [];
+    for (let i = 0; i < 20; i++) {
+      const t = i/20*Math.PI*2;
+      ring.push(project(a.x + Math.cos(t)*r, a.y + Math.sin(t)*r, 0.3));
+    }
+    poly(ring, 'rgba(200,164,74,.85)', '#f0dca0', 1.5);
+  }
+
+  document.getElementById('meta').textContent =
+    `${e.areas.length} areas · ${dense} dense · ${light} light · ${decks} decks · ` +
+    `yaw ${(yaw*57.3).toFixed(0)}° pitch ${(pitch*57.3).toFixed(0)}°`;
+  c.restore();
+}
+
+/* ---- controls ---- */
+/* LEFT drag pivots. RIGHT drag, middle drag, or shift+left PANS -- the board is
+   bigger than the viewport once you zoom in, and pivoting to see a far corner
+   swings the whole table instead of moving over it. */
+let drag = null;
+const isPan = e => e.button === 2 || e.button === 1 || e.shiftKey;
+cv.addEventListener('contextmenu', e => e.preventDefault());   // right-drag is a pan
+cv.addEventListener('mousedown', e => {
+  drag = { x:e.clientX, y:e.clientY, yaw, pitch, panX, panY, pan: isPan(e) };
+  cv.classList.add('drag');
+  e.preventDefault();
+});
+addEventListener('mouseup', () => { drag = null; cv.classList.remove('drag'); });
+addEventListener('mousemove', e => {
+  if (!drag) return;
+  const dpr = window.devicePixelRatio || 1;
+  if (drag.pan) {
+    panX = drag.panX + (e.clientX - drag.x) * dpr;
+    panY = drag.panY + (e.clientY - drag.y) * dpr;
+  } else {
+    yaw = drag.yaw + (e.clientX - drag.x) * 0.008;
+    pitch = Math.max(0, Math.min(1.45, drag.pitch + (e.clientY - drag.y) * 0.006));
+  }
+  draw();
+});
+cv.addEventListener('wheel', e => {
+  e.preventDefault();
+  zoom = Math.max(0.4, Math.min(4, zoom * (e.deltaY > 0 ? 0.9 : 1.1)));
+  draw();
+}, { passive:false });
+document.getElementById('reset').onclick = () => { yaw=-0.5; pitch=0.62; zoom=1; panX=0; panY=0; draw(); };
+document.getElementById('flat').onchange = e => { flat = e.target.checked; draw(); };
+document.getElementById('grid').onchange = draw;
+document.getElementById('units').onchange = draw;
+document.getElementById('pick').onchange = e => { cur = layouts[+e.target.value]; deployArmies(); draw(); };
+addEventListener('resize', draw);
+
+/* ================= models: a silhouette per model, on its real base =========
+   Not a mesh. The base DIAMETER is real -- data/base_sizes.json carries 764 of
+   them and every datasheet already knows its own -- so the footprint on the
+   table is correct. The HEIGHT is invented, because no datasheet publishes one:
+   0 of 1,532. It is derived by keyword rather than picked per unit, so it is one
+   rule to argue with instead of a thousand numbers.
+
+   The anchor is the terrain: a 5-6" ruin wall is built to stand "above every
+   infantry model", so infantry must come in comfortably under it, and a TITANIC
+   model must clear it. Everything else is interpolated between.
+
+   This is also the layer 06.01 true line of sight would need. 11e draws sight
+   from any part of a model to any part of another, and the engine cannot do that
+   while nothing has a height. Whether it is worth doing is a question these
+   silhouettes should answer: if a Knight visibly ought to see over a ruin the
+   engine blocks, that is the case for it. */
+const MODEL_H = [
+  [['TITANIC','TOWERING'], 8.0],
+  [['MONSTER'],            4.0],
+  [['VEHICLE','WALKER'],   3.0],
+  [['MOUNTED','BEASTS'],   2.2],
+  [['TERMINATOR'],         2.2],
+  [['INFANTRY','SWARM'],   1.6],
+];
+function modelHeight(kw) {
+  const K = (kw || []).map(x => String(x).toUpperCase());
+  for (const [names, h] of MODEL_H) if (names.some(n => K.includes(n))) return h;
+  return 1.6;
+}
+/** base diameter in inches (datasheets carry it in mm) */
+const baseIn = d => Math.max(0.6, (d.base || 32) / 25.4);
+
+/** an upright prism on an elliptical base, drawn as a ring of quads + a cap */
+function model(x, y, z, r, h, top, side) {
+  const N = 10, lo = [], hi = [];
+  for (let i = 0; i < N; i++) {
+    const t = i / N * Math.PI * 2;
+    lo.push(project(x + Math.cos(t)*r, y + Math.sin(t)*r, z));
+    hi.push(project(x + Math.cos(t)*r, y + Math.sin(t)*r, z + h));
+  }
+  const faces = [];
+  for (let i = 0; i < N; i++) {
+    const j = (i+1) % N;
+    faces.push({ pts:[lo[i],lo[j],hi[j],hi[i]], d:(lo[i].d+lo[j].d)/2 });
+  }
+  faces.sort((a,b) => a.d - b.d);
+  for (const fa of faces) poly(fa.pts, side, null);
+  poly(hi, top, 'rgba(0,0,0,.55)', 1);
+}
+
+let ARMY = [];          // {x,y,r,h,p,up} per model, laid out for the current board
+const inPoly = (pt, poly) => {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i], b = poly[j];
+    if ((a.y > pt.y) !== (b.y > pt.y) &&
+        pt.x < (b.x - a.x) * (pt.y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
+};
+/** is this spot on a ruin's upper storey? (the same deck the engine computes) */
+function deckUnder(x, y) {
+  if (!cur) return false;
+  for (const a of cur.engine.areas)
+    for (const dp of decksOf(a)) if (inPoly({ x, y }, dp)) return true;
+  return false;
+}
+
+/** Lay two premade lists out in their deployment zones, model by model. */
+function deployArmies() {
+  ARMY = [];
+  if (!cur || !PREMADE.length) return;
+  const zones = cur.engine.zones || [];
+  [0,1].forEach(side => {
+    const list = PREMADE[side % PREMADE.length];
+    const z = zones[side];
+    if (!z) return;
+    const xs = z.map(p=>p.x), ys = z.map(p=>p.y);
+    const x0 = Math.min(...xs)+1.5, x1 = Math.max(...xs)-1.5;
+    const y0 = Math.min(...ys)+1.5, y1 = Math.max(...ys)-1.5;
+    let cx = x0, cy = y0, rowH = 0;
+    for (const u of list.datasheets) {
+      const r = baseIn(u)/2, h = modelHeight(u.kw);
+      const n = Math.min(u.models || 1, 10);
+      for (let i = 0; i < n; i++) {
+        if (cx + r*2 > x1) { cx = x0; cy += rowH + 0.5; rowH = 0; }
+        if (cy + r*2 > y1) break;
+        ARMY.push({ x: cx + r, y: cy + r, r, h, p: side });
+        cx += r*2 + 0.35; rowH = Math.max(rowH, r*2);
+      }
+    }
+  });
+}
+
+/* ---- load ---- */
+let PREMADE = [];
+fetch('data/premade.json').then(r => r.json())
+  .then(d => { PREMADE = (d.lists || []).slice(0, 2); deployArmies(); draw(); })
+  .catch(() => {});
+fetch('data/missions/layouts.json').then(r => r.json()).then(d => {
+  // layouts.json keys its entries BY SLUG, it is not an array
+  const raw = d.layouts || d;
+  layouts = (Array.isArray(raw) ? raw : Object.values(raw))
+    .filter(l => l && l.engine && l.engine.areas);
+  const pick = document.getElementById('pick');
+  pick.innerHTML = layouts.map((l,i) => `<option value="${i}">${l.name || l.slug}</option>`).join('');
+  cur = layouts[0];
+  deployArmies();
+  draw();
+}).catch(err => {
+  document.getElementById('meta').textContent =
+    'could not load data/missions/layouts.json — run python serve.py from the repo root (' + err + ')';
+});
+</script>

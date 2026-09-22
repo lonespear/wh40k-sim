@@ -1,0 +1,1847 @@
+# Glidepath
+
+Where Grimdark Tabletop stands, what the honest gaps are, and what is worth building
+next. Written 2026-08-04, last revised 2026-09-09.
+
+**Start here, then run it:** `python serve.py` and open <http://127.0.0.1:8731/>. There is no
+hosted URL and opening `index.html` directly is broken — see the README's *Running it*.
+
+Companion documents:
+
+| | |
+|---|---|
+| `docs/ENGINE_DELTA_11E.md` | rules-conformance audit, item by item, with what is done |
+| `docs/MISSION_SOURCES.md` | where the mission/disposition data came from and how it was cross-checked |
+| `README.md` | how to run and use the thing |
+
+---
+
+## 1. Where we actually are
+
+### Verified by test, not by assertion
+
+| | |
+|---|---|
+| Engine | **4,694** lines. Full turn sequence, attack sequence, allocation groups, attached units, two-level terrain, five-step Fight phase with alternating activation, reserves/ingress/scout, transports, AIRCRAFT, terrain height and climbing |
+| Datasheets | **1,524** matched-play sheets across 44 catalogues; **1,435** offered by the Army Builder across **30 armies** |
+| Detachments | **346**, each with Detachment Points, a Force Disposition and its enhancements (**1,199** enhancements) |
+| Points | 100% of builder datasheets priced, per-army, tier-aware. `tools/audit_points.py` exits clean |
+| Rosters | **0 of 9,190 models missing across 179 tournament lists**. `node tools/audit_rosters.js` exits non-zero on any shortfall |
+| Test suites | **42 headless suites, all passing** (2026-09-10) — including `uirun`, which boots the real page and plays a battle through the UI. See `tests/README.md` for the list and the run-all one-liner |
+| AI | `js/ai.js`, a greedy scorer. Beats the random driver 29–1 |
+| Sources | BSData `wh40k-11e` catalogues, BSData `wh40k-11e-mfm` (Munitorum), core rules PDF → **144** sections (129 numbered + the A.01-A.15 appendix, recovered 2026-09-03), gdmissions/game-datamissions for the mission matrix |
+
+### The conformance ledger
+
+**The ledger has no open items as of 2026-09-01.** M13 TRANSPORTS (18.01-18.05) closed that
+day too, and it had never been on the ledger at all: `embark` appeared zero times in the engine
+while 32 of 80 cached tournament lists field a transport. Four more closed the same day — M9 taking to
+the skies (21.03), M10 the two fall-back modes (09.07), M11 AIRCRAFT (23), M12 SUPER-HEAVY
+WALKER (24.35) — all found by re-reading the movement sections against the code. See the
+movement audit at the end of `docs/ENGINE_DELTA_11E.md`; the short version is that FLY was an
+unconditional pass through terrain for 271 datasheets, a fall back cost nothing, and AIRCRAFT
+played as tanks.
+
+The 2026-08-05 statement follows.
+
+**The ledger had no open items as of 2026-08-05.** Every Critical, High and Medium item is
+implemented and tested: C1 cover-as-BS, C2 objectives-are-areas, C3 one melee weapon,
+C4 unengaged targets, C5 engagement range 2", C6 charge ordering, C7 two-level terrain,
+C8 per-player primaries, C9 deployment-as-part-of-layout (for published layouts),
+H1 allocation groups, H2 level of control, H3 attached units, H4 Fights First, H5 Hidden,
+M1 shooting types, M3 pile-in/consolidate, M4 weapon keywords, M5 overrun,
+M6 melee multi-targeting, M7 reserves/ingress/scout/plunging fire, M8 Objective Actions,
+S1 real secondaries — plus 12.04 alternating fight activation, which was not on the ledger
+at all until a question about fight-phase sequencing exposed it.
+
+`docs/ENGINE_DELTA_11E.md` is the authority here and carries the reasoning per item.
+**Read it before changing engine rules** — several items look like bugs and are not
+(24.10 [DEVASTATING WOUNDS] really does cap at one model per critical wound).
+
+**What is left is not rules conformance.** Three things, in value order:
+
+1. ~~**Data.** BSData carries no core abilities.~~ **Wrong, and closed 2026-08-05.** BSData
+   carries them all along, as `infoLinks` with `type: "rule"` on the datasheet — the parameter
+   on `Scouts X"` / `Feel No Pain X+` riding along as an unconditional append-to-name modifier.
+   Two compounding reasons they were invisible: `Lib.index()` indexes a node only if it has
+   profiles / selectionEntries / entryLinks / costs / characteristics, and a rule node has none
+   of those (it is `{id, name, description}`), so rule targets never entered `by_id`; and
+   `Lib.profiles()` keeps a link target only if it has `characteristics`, which a rule never has.
+   Every rule infoLink was therefore dropped twice over. The link's own `name` is all the engine
+   needs — no `targetId` resolution required.
+
+   | | before | after |
+   |---|---|---|
+   | datasheets with ≥1 core ability | 398 | **1,113** of 1,524 |
+   | Deep Strike | 30 | 332 |
+   | Deadly Demise | 63 | 490 |
+   | Stealth | 5 | 116 |
+   | Feel No Pain | 12 | 113 |
+   | Scouts | 13 | 104 |
+   | Infiltrators | 3 | 69 |
+   | Lone Operative | 2 | 57 |
+   | Fights First | 1 | 34 |
+
+   Counted by ability the engine can *act on*. 1,114 carry one by name: 8 datasheets have a bare
+   `Feel No Pain` that BSData never gives a value (`Broadside Battlesuits`, `Custodian Wardens`,
+   the `Primaris Psyker`s), usually because the grant is conditional. `tests/corerun.js` asserts
+   that count stays ≤ 20 so it cannot grow quietly. No datasheet has a valueless `Scouts`.
+
+   The PDF overlay survives as a supplement and still matches 75. **The index/codex PDFs are no
+   longer needed for this** — the item that sat at the top of §4 as "highest value per unit of
+   effort, and it is not code" was in fact a two-function bug in `tools/build_compendium.py`.
+
+   > **The lesson worth keeping.** "The upstream data does not have it" was asserted in a code
+   > comment, propagated into the README and GLIDEPATH, and drove a whole PDF-extraction tool —
+   > and nobody had grepped the cache for `"Deep Strike"`. It is there 523 times. Check the raw
+   > data before building a pipeline around its absence.
+2. **Terrain height.** Features have a footprint but no height, which plunging fire's second
+   clause (22.05) and vertical engagement both want.
+3. ~~**The blob** (§2).~~ **Closed 2026-08-06.** The footprint is an oriented rectangle with
+   five formations (F1a/F1b/F2/F3, see §2 and §3F). What remains is *player-placed models* —
+   a shape and a facing are chosen, not where each model stands — which is a different and
+   much larger thing than the blob was.
+
+Known remaining approximations, none of them load-bearing: 13.10 obscuring uses one ray; the
+defender does not choose allocation order; identical CHARACTER groups merge; 24.07 is collapsed
+to unit level; and **`[FIGHTS FIRST]` inherits through an attached leader** — 24.13 needs every
+model to have it, but 19.03 merges a leader's abilities into the host, so a Fights First leader
+confers it on the whole squad (Lion El'Jonson is this shape). Fixing that needs the pre-merge
+datasheet kept alongside the merged one, which is structural. Also: the Synapse auto-pass in
+`battleShockTests` is **unsourced** — hardcoded 9" with no TYRANIDS check.
+
+### What is invented rather than sourced
+
+Be honest about these — they are the difference between "a 40k simulator" and "a simulator of
+my guesses about 40k".
+
+1. ~~**The six missions and nine secondaries.**~~ **Closed 2026-08-04.** All 25 primaries and
+   all 18 secondaries are transcribed from the real cards and scored by the engine — 100/100 and
+   32/32 clauses respectively. The invented secondaries remain only as a fallback.
+2. **The five deployment maps and eight terrain layouts.** Original. The real layouts are
+   part of the mission pack; 20 of 45 were downloadable, 25 are unpublished.
+3. ~~**The Detachment Points budget.**~~ **Settled empirically 2026-08-04**: 412 Strike Force
+   tournament lists spend at most 3 DP, 407 of them exactly 3. Still a user setting, but the
+   default is now evidenced rather than guessed.
+4. **Base diameters.** Inferred from keywords and wounds; the catalogues do not publish them.
+5. ~~**The blob unit model.**~~ Closed 2026-08-06 — but note what replaced it is also
+   invented: the five formations' **aspect ratios** (4, 0.35, 8, 1.6) are chosen, not sourced,
+   and so is the equal-area constraint. The constraint is defensible — it is what stops a
+   formation being a bonus — but the numbers are mine.
+6. **`modifiers` are not applied.** BattleScribe's conditional cost/stat changes are a small
+   rules interpreter of their own. Every extracted value is a base value.
+7. **Terrain heights** (added 2026-09-09, branch `terrain-height`). The *rules* about height are
+   thoroughly sourced — 5" vertical for engagement (03.04), coherency (03.03) and objectives
+   (A.13); 2" for stepping over a dense section (13.06); 3" for the first floor (13.11) and for
+   plunging fire (22.05). What is **not** sourced is how tall any particular piece is: the layout
+   cards in `data/missions/layouts/with-measurements/` publish **footprints only**, and no card
+   states a height. So the numbers assigned per category are a convention, following the standard
+   11e terrain build rather than taste:
+
+   | category | wall | deck |
+   |---|---|---|
+   | dense | 5" — above infantry, so it obscures and reads for plunging fire | 3", *if the plate is big enough* |
+   | light | 2" — a barricade, crossed by anyone under 13.06 | none |
+   | exposed | 0 | none |
+
+   **Not every ruin has an upper storey, and a deck is not the footprint.** Two further invented
+   numbers, both following the standard build: `DECK_MIN_AREA` (40 sq in) decides which plates
+   carry a second floor at all — the large 11.5x7 and 11.5x8 pieces do, a 6x4 box, a 10x2.5 wall
+   and a 6x2 barricade do not — and `DECK_INSET` (0.25") is the gap the build leaves between wall
+   and wall ends. **One firing deck per GROUP OF WALLS**, shaped by the walls' own outline and
+   closed with a straight line between their free ends. A large footprint typically carries two
+   separate L-shaped wall groups and each has its own upper storey, so the walls are clustered
+   first (`WALL_JOIN`, 2") and every group that encloses at least `DECK_MIN_AREA` (10 sq in, about
+   six 32mm bases with room to place them) gets a deck. The plate is never consulted: it is the
+   ground floor's extent, while the walls carry the storey above and state its shape.
+
+   Over the 20 real layouts: **207 firing decks on 237 dense plates, 25 of them carrying two**,
+   out of 289 wall groups whose enclosed areas run 1.2–95.5 sq in with a median of 11.9.
+
+   This took five attempts and the first four were all wrong the same way — taking the shape from
+   the FOOTPRINT (its outline, its convex hull, the largest triangle on that hull, then that
+   triangle bowed) and treating a plate as carrying one deck. Each was corrected by looking at the
+   3D view, which is what `preview3d.html` is for; the fourth was careful, measured work on the
+   wrong question.
+
+   **A wall and a floor are two different numbers** and the first cut of this conflated them. A
+   ruin is walls of 5–6" with its upper deck at 3"; one number for both either makes ruins too
+   short to block sight or stands models on top of a 5" wall. Both are overridable per feature
+   (`height`, `deck`) the day a card states one.
+
+   The defaults are deliberately chosen so **existing movement behaviour does not move**: light at
+   2" stays crossable under 13.06's "2 inches or less", dense stays above it. `geom_golden` is
+   IDENTICAL across the change.
+
+---
+
+## 2. The blob problem, and formations as the way out
+
+### What the blob is
+
+A unit is one circle: `{x, y, radius}`, with `radius = max(0.7, baseRadius × √models × 1.25)`
+(`js/engine.js:178`).
+Everything geometric measures from that circle — range, charge, engagement, cover, objective
+control, terrain overlap, deployment legality.
+
+It was the right first abstraction. It is now the single largest source of *unfixable*
+divergence, because several real rules are explicitly about where individual models are:
+
+| Rule | What the blob cannot express |
+|---|---|
+| 03.03 Coherency | models within 2" of another; a blob has no internal structure |
+| 13.08 Cover | *every* model must qualify; a blob is all-or-nothing |
+| 12.02 Pile-in | move each model up to 3" toward the closest enemy |
+| 05.03 Allocation | resolved as groups, but the *bearer* of a wound has a position |
+| 14.01 Objective control | a real unit can straddle two markers; a circle usually cannot |
+| Screening | a real line denies a corridor; a circle denies a disc |
+
+Full per-model positions would fix all of it and cost the most: model-level pathing, coherency
+enforcement, wound allocation by position, a much heavier renderer, and a UI for placing 20
+Guardsmen. That is a rewrite, not a feature.
+
+### The proposal: oriented footprints with a formation
+
+Keep one *unit* object. Replace the circle with an **oriented rectangle** whose dimensions come
+from a chosen **formation**, and let the player rotate it.
+
+```
+unit = { x, y, facing, formation, w, h }        // w,h in inches, derived
+```
+
+Given `n` models on `b`-inch bases and a coherency spacing `s ≈ 2"`:
+
+| Formation | Shape | Frontage × depth | What it is for |
+|---|---|---|---|
+| **Huddle** | near-square | `√n·(b+s)` × `√n·(b+s)` | today's blob; hides inside terrain, fits a tight zone |
+| **Line** | wide, 1–2 ranks deep | `n·(b+s)` × `(b+s)` | maximum guns-to-bear, straddles two objectives, screens a corridor |
+| **Column** | narrow, deep | `(b+s)·2` × `(n/2)·(b+s)` | threads gaps in terrain, minimal frontage, fast |
+| **Screen** | very wide, 1 rank, spread to coherency | `n·(b+2s)` × `b` | board denial: blocks deep strike and charge lanes |
+| **Wedge** | triangle, apex forward | `n·(b+s)·0.7` frontage | charge posture; concentrates the leading edge |
+
+**The key design point: this invents no new rules.** Every consequence falls out of the
+geometry the engine already measures. A line genuinely does reach further sideways, genuinely
+does cover more of an objective, and genuinely is harder to hide wholly inside a ruin. We are
+not adding "line formation gives +1 to hit"; we are making the footprint less of a lie.
+
+### What it changes in the engine
+
+Everything below is an existing function that switches from circle maths to
+oriented-rectangle maths (separating-axis / closest-point-on-OBB):
+
+| Function | Today | After |
+|---|---|---|
+| `gap(a,b)` | `dist − rA − rB` | closest distance between two oriented boxes |
+| `gapToPoint` | `dist − r` | point-to-OBB distance |
+| `canStandAt` | circle vs board/units/terrain | OBB overlap tests |
+| `overlapsArea` / `whollyInArea` | circle vs polygon | OBB vs polygon |
+| `hasLos` | centre-to-centre ray | ray from nearest facing edge |
+| `hasCover` | area containment | unchanged in logic, new containment test |
+| `levelOfControl` | `gapToPoint ≤ 3` | unchanged in logic, new distance |
+| `render.js` | `arc()` | rotated `rect()` + a facing pip |
+
+### Staged plan
+
+> ## F1, F2 and F3 are DONE — 2026-08-06
+>
+> The plan below is kept as written, because the shape of what actually happened is
+> only legible against it. Three things went differently.
+>
+> **F1 was split in two, and the success criterion changed.** As written, F1 was one
+> step judged by "the soaks come out statistically indistinguishable". That is too weak
+> to carry a 24-call-site refactor: a small systematic error in one of them hides
+> comfortably under dice noise across 40 games. So **F1a** introduced the footprint
+> primitives while keeping circle semantics *exactly* — provable, not plausible, via
+> `tools/geom_golden.js`, which records 1,731 geometric answers on a fixed board with no
+> RNG and came back byte-identical. **F1b** then changed the shape, and only the
+> primitives, and the golden diff became the review artifact: `gap` moved ≤1.05",
+> `modelPoints` ≤2.68", `levelOfControl` ≤4 OC, and containment predicates (`inZone`,
+> `whollyInArea`, `hasLos`, `ocInArea`) did not move at all. On the archetype harness
+> F1b came in at 74% melee against the 69% baseline, n=108 — 0.86 SE, indistinguishable,
+> which is the criterion the plan actually asked for.
+>
+> **F4 did not need to come after F1.** It had already landed (see the note above), and
+> the only thing F1b had to do was replace the sunflower spiral with a rank-and-file
+> lattice — a spiral only makes sense in a disc, and a line of 20 models has to *sample*
+> as a line or cover and control still see a blob.
+>
+> **The estimate was right about where the risk was, and wrong about what it was.** F1
+> was indeed "a solid day of careful work" and all the risk did live there, but not in
+> the geometry — that was straightforward. It was in two things the plan does not
+> mention: a second source of truth (storing hw/hh alongside the radius they derive
+> from, so `u.radius = 12` silently did nothing), and *performance*. Rotating units
+> defeats the axis-aligned fast path, and `gap()` is the hottest function in the engine;
+> `airun` went from ~2 minutes to over 10. Two guesses at the cause were both wrong
+> before a benchmark showed the rotated path costing 17.6x the flat one, and that the
+> cost was four method calls rather than the trigonometry. Inlining the separating-axis
+> test — along a box's own axis its half-extent is just `hw`, so the whole thing reduces
+> to the angle *between* the boxes — brought it to 1.15x. The full sweep is back to 461s
+> against a 460s baseline.
+>
+> Covered by `tests/formrun.js` (29 assertions), which states F3's claims as tests:
+> screening (a screen refuses 39 sample positions in a lane against a huddle's 29),
+> threading (a column fits a lane a line cannot), and reach (a line is closer to a point
+> at its side, further from one ahead, and rotating it 90° swaps that).
+
+**F1 — footprint (the load-bearing change).** Add `w`, `h`, `facing` to units, derive them from
+a `formation` field defaulting to `huddle` with the *same area as today's circle*. Rewrite the
+six geometry functions. Success criterion: with every unit on `huddle`, the 40-game and 30-game
+soaks produce results statistically indistinguishable from today. This is a pure refactor with
+a behavioural no-op, which is exactly what makes it safe.
+
+**F2 — the formations.** Add line / column / screen / wedge with the table above. A formation
+change is a movement-phase action costing nothing but locking the unit's facing. Renderer draws
+the box and a facing indicator.
+
+**F3 — what formations unlock.** Screening becomes real because `canStandAt` already rejects
+positions inside an enemy's engagement range — a wide screen denies a wide corridor with no new
+code. Objective straddling becomes real for free. Terrain threading becomes real for free.
+
+**F4 — optional, later.** Per-model *sampling*: represent the unit as `n` points laid out inside
+the footprint, used only for cover ("every model qualifies") and coherency. Positions are derived,
+never player-placed — 90% of per-model fidelity for 10% of the cost.
+
+> **F4 has partly landed already, ahead of F1–F3** (2026-08-05). The verification pass found that
+> 14.02 Level of Control totals the OC of the models *within* a terrain area while the engine
+> awarded a unit's entire OC for any overlap — a systematic over-count feeding every primary and
+> several secondaries. Fixing it needed models to count, so `Game.modelPoints` samples the
+> footprint on a sunflower spiral and `ocInArea` counts what is inside. It works on the circle
+> and will work unchanged on an oriented rectangle, so it is not throwaway work.
+>
+> **Cover and coherency followed the same day, and F4 is now essentially done.**
+>
+> - **13.08 cover** turns on *every* model qualifying. `hasCover` samples and requires all
+>   positions to pass; the old single-ray test gave a whole unit cover for one model behind a
+>   wall, which is a −1 to hit on every attack against it. `hasCoverFast` keeps the cheap form
+>   for the AI's search, where the exact test would multiply the cost by the model count.
+> - **03.03 coherency** is modelled and **never binds**: zero violations across all 1,524
+>   compendium datasheets, because the radius grows as √models while the 9" limit is on the
+>   diameter. `enforceCoherency` implements Regaining Coherency as a guard — F1 changes the
+>   footprint, and this is what would catch a silent break.
+>
+> So the F4 line in the table above is understated. Sampling did not need F1, it needed about a
+> hundred lines, and it removed three of the delta audit's approximations. **What is left for
+> formations is genuinely about shape** — screening a corridor, straddling two objectives,
+> threading terrain — and not about counting models. That is a cleaner argument for F1 than the
+> one originally written here, and a smaller one.
+
+### F1 scoping, measured 2026-08-05
+
+Before starting, note the surface is **smaller than the table above suggests**. Counting actual
+references to `.radius`:
+
+| file | references |
+|---|---|
+| `js/engine.js` | 24 |
+| `js/render.js` | 8 |
+| `js/ai.js` | **0** |
+| `js/ui.js` | **0** |
+
+The AI and the UI never touch the footprint directly — they go through `gap`, `gapToPoint`,
+`overlapsArea`, `canStandAt` and `modelPoints`. So F1 is a change to **two files and about 32
+call sites**, not a project-wide rewrite, provided the accessor set stays the same shape.
+
+Current line numbers for the functions the table names (they have moved since it was written):
+`gap` 486, `gapToPoint` 487, `overlapsArea` 500, `whollyInArea` 509, `modelPoints` 550,
+`hasLos` 618, `hasCover` 657, `hasCoverFast` 691, `canStandAt` 759, `levelOfControl` 1096,
+and the radius is derived once at 209. Add `ingressLegal` 1857 and `infiltrateLegal` — both
+new in 2026-08-05 and both measuring from the footprint edge, so both need the same treatment.
+
+**Estimated effort:** F1 is a solid day of careful work and is where all the risk lives. F2–F3
+are a few hours on top. F4 is another day.
+
+### The honest counter-argument
+
+The blob is not *wrong* for the parts of 40k that are about ranges between units. If the goal is
+list-vs-list evaluation and mission scoring, F1 buys accuracy at the objective and in terrain,
+but not a different game. If the goal is tactical play that feels like the tabletop, formations
+are the single highest-leverage change available. Which goal we are chasing should decide
+whether this is next or third.
+
+---
+
+## 3. Big next steps, ranked
+
+Scored on impact (does it change what the app can *do*), effort, and risk.
+
+### Tier 1 — the things that would change the project's character
+
+**A. Formation footprints (F1–F3 above).**
+Impact: high. Effort: 1–2 days. Risk: medium (core geometry).
+The only change that makes the tactical layer real rather than approximate.
+
+**B. ~~Per-player primary scoring~~ — DONE 2026-08-04.** All 25 cards transcribed, each player
+scores their own mission from the ordered disposition pair, 74% of clauses implemented. What
+remains is the **Objective Action system** (M8) for the other 26%: 11 two-sided cards define an
+action that makes objectives *trapped* / *decoyed* / *triangulated* / *consecrated*, plus
+operation markers. That is now a well-scoped, self-contained piece of work — the action text is
+already transcribed for all 11.
+
+*(original entry, for the record)*
+**B. Per-player primary scoring (closes C8).**
+Impact: high. Effort: medium, *if* the mission text can be made machine-readable.
+The blocker is not code — dispositions, the 5×5 matrix and the detachment mapping are all
+wired up and displayed. The blocker is that the 25 primary cards were only obtainable as
+images. Options, in order of appeal:
+1. Hand-transcribe the 25 cards into `data/missions/primaries.json`. Roughly a day of typing
+   against the downloaded images; the scoring shapes repeat (hold-N, hold-more-than, kill-in-zone).
+2. OCR them. Faster, needs verification anyway, and the scoring conditions must be *structured*
+   not prose, so OCR only saves the typing.
+3. Model the ~6 recurring scoring archetypes and map each of the 25 names onto one. Cheapest,
+   ~80% right, honest if labelled as such.
+   Then: `Game` grows `primary[player]`, scoring runs per player, and the setup screen stops
+   saying "reported, not scored".
+
+**C. ~~An AI opponent.~~ — FIRST CUT DONE 2026-08-05.** `js/ai.js`, a greedy scorer over
+exactly the proposed valuation: objective control + expected damage dealt − expected damage
+taken. No lookahead, no search. Analytic damage model (hit/wound/save/invuln/AP, Torrent,
+Sustained, Lethal, Devastating, Twin-linked, Anti-X, Melta, FNP) rather than Monte Carlo,
+because it is evaluated for every attacker/target pair every phase.
+
+Measured, in `tests/airun.js` (30 games, seats alternated):
+
+| | AI | random |
+|---|---|---|
+| wins | 29 | 1 |
+| mean VP | 67.1 | 27.4 |
+| objectives held at end, per game | 4.3 | 0.9 |
+
+So it plays the mission. What it does **not** yet do: lookahead, cross-unit target priority
+(two units will overkill one target), stratagems, or anything mission-specific — it plays
+generic objective control, which is right for most of the 25 primary cards and wrong for the
+ones asking for something particular. Mission-aware play is the obvious next increment.
+
+**The open question is whether its rankings mean anything.** See §3D.
+
+**D. Batch simulation / list evaluation.** — *harness built 2026-08-04; AI wired in 2026-08-05*
+Impact: high for the stated purpose (personal research into list strength).
+`tools/simulate.js` plays real tournament lists head to head and now defaults to `js/ai.js`
+on both sides; `--policy random` keeps the old driver for engine sanity-checking. 503
+undefeated/X-1 lists are cached in `data/meta/`, 99.8% of their units resolve to real
+datasheets, and 95% of built armies land within 1700–2100 pts. Roughly 1 second per game with
+the AI, against ~0.05s random.
+
+**The win rates are no longer noise, but they are not yet validated either.** See §3D.
+
+### 3D. Does the AI measure anything? — OPEN, and the honest answer is "unknown"
+
+> **RE-MEASURED 2026-08-05, and two of the numbers below have changed.** The round-robin
+> that produced them was never committed — it lived in a session scratchpad — so it is now
+> `tools/archetype.js`, which takes `--compendium DIR` so a data build can be A/B'd against
+> another with identical engine, lists and seeds.
+>
+> | 16 games/pair, seats swapped, 140-143 decided games | pre-§1 data | post-§1 data |
+> |---|---|---|
+> | melee share of cross-archetype games | 71% | **73%** |
+> | whoever went first won | 55% | **54%** |
+>
+> **The melee skew is real and reproducible, and the core-abilities fix did not move it.**
+> That is the expected result, not a disappointment: §3E shows the only ability the fix made
+> *live* was Scouts, because nothing called the reserves code and nothing read `canInfiltrate`.
+> The old 73% figure was sound.
+>
+> **The ~65% first-turn advantage does not survive a bigger sample.** It came from
+> `tests/airun.js` mirror matches at 24 games a run, whose four readings were 54/78/67/61% —
+> a spread that wide is the tell. Over 140 cross-archetype games it is **54-55%**, which is
+> about what real tournament data shows. The practical warning still stands (a 12-game
+> matchup measures the roll-off), but turn order is *not* a bigger effect than list
+> difference here, and the paragraph below that says so is wrong.
+
+Swapping random for the AI changes cross-archetype results enormously. Same two cached
+tournament lists, same 12 seeds:
+
+| | random policy | AI policy |
+|---|---|---|
+| T'au *Retaliation Cadre* vs World Eaters *Berzerker Warband* | 5–7 | **1–11** |
+| Astra Militarum vs T'au (both shooting) | — | 2–8 |
+
+The direction is plausible — fast melee into a gunline is a genuinely bad T'au matchup — but a
+1–11 is extreme, and **there is no ground truth in the repo to check it against.** Every cached
+list is undefeated or X-1, so the corpus has almost no variance in outcome to correlate with.
+Until that is resolved, treat the output as a coarse ranking and nothing more.
+
+A first hypothesis was tested and **disproved**: the idea that melee wins by shutting off
+shooting (engaged units cannot shoot, 04.02) does not hold. Instrumenting 14 games:
+
+```
+shooting eligible          : 1193
+shooting BLOCKED by engage : 0     (0.0% of would-be shooters)
+charge rolls made          : 267 -> 181 reached something (68%)
+units engaged at game end  : 23 / 185  (12%)
+```
+
+Shooting is never lost to engagement and only 12% of units are in combat when the game ends.
+So the melee skew comes from somewhere else, and finding it is the next real question. Adding a
+standoff term to the movement scorer (a ranged unit is penalised for standing where a melee
+unit could plausibly charge it, on the same 2D6 odds curve) barely moved the result — 0–11 to
+1–11 — which is itself evidence that positioning is not the lever.
+
+#### Chased down: it was not the AI, it was the model counts
+
+The melee reading was a symptom. Running a proper archetype round-robin instead of one pair —
+three shooting lists and three melee lists, real cached rosters, 8 games each — showed melee at
+only **61%** overall, not the 92% the single pair implied, and one outlier doing all the work:
+**World Eaters went 39–1 against everything**, including 8–0 against *Orks* and *Custodes*,
+which are melee armies themselves. An archetype effect cannot do that.
+
+Inspecting the built armies found the cause. `tools/audit_rosters.js` compares the model count a
+roster *declares* against the count actually built, and the first run said:
+
+```
+42/43 multi-model units built smaller than declared; 147 of 231 models missing (64%)
+```
+
+A 9-model Beast Snagga Boyz mob was arriving as 3 models; 5 Allarus Custodians as 2. **World
+Eaters was the only army in the sample being built at full strength**, which is the whole of its
+39–1. Worse, the shortfall was wildly non-uniform — 43% to 82% by faction — so every head-to-head
+was one army at full strength against another at a third of it. None of it is visible from the
+points total, which is read from the roster text rather than recomputed.
+
+The root cause was in `js/roster.js`. Tournament exports print a squad as a header plus a flat
+wargear list, with no model profile anywhere:
+
+```
+Beast Snagga Boyz (85 points)
+  9x Choppa
+  9x Slugga
+  1x Nob's big choppa
+```
+
+`flush()` summed *profile* counts, got zero, and fell back to one model. Every model carries a
+body weapon, so the largest wargear count is a sound lower bound; `js/compendium.js` then clamps
+that up to the smallest legal squad size, which also pulls a single-model vehicle carrying
+"2x Heavy bolter" back down to 1. Fixed in both roster dialects.
+
+#### The importer is fixed, and the audit reads zero
+
+Three separate bugs, each hiding the next:
+
+1. **`js/roster.js` ignored wargear counts.** A squad printed as a header plus a flat wargear
+   list has no model profile, so `flush()` summed profiles, got zero, and fell back to one model.
+2. **Model profiles were never recognised in the nested dialect.** New Recruit's long export
+   reuses the same `•` glyph at every level, so only indentation separates a model profile from
+   that model's wargear — and the parser trimmed the indentation away before matching. A variant
+   with no indentation at all needs a second rule: a profile is followed by a *bulleted* line,
+   wargear by *bare* continuation lines.
+3. **`js/compendium.js` gave every profile one model.** Even with the count correct,
+   `profileMix` was built as one model per profile, and the engine derives its 05.03 allocation
+   groups from `profileMix` — so a 10-model Infernus Squad with two profiles reached the board
+   as 2 models. `spreadModels()` now distributes the real size, taking the roster's own per-profile
+   counts where it states them and falling back to "leaders get one each, the bulk profile gets
+   the rest".
+
+```
+0/1403 multi-model units built smaller than declared; 0 of 9190 models missing (0%)
+coverage: 1403 of 2112 non-vehicle units audited across 179 lists
+```
+
+#### ...and the melee question is still open
+
+| melee share of cross-archetype games | |
+|---|---|
+| before any fix | 61% |
+| importer half-fixed | 50% |
+| **importer fully fixed** | **73%** |
+
+**The 50% was a coincidence of a half-corrected dataset, not a result.** It is recorded here
+because it was briefly written up as one, and because it is a good example of why a number from
+a pipeline with a known defect should not be trusted even when it looks like the answer you
+wanted.
+
+With the data right, the standings are not a simple archetype split — Necrons, a shooting army,
+beats T'au 8–0 and Astra Militarum 8–0 and draws World Eaters 4–4. What is true is that the two
+pure gunlines (T'au, Astra Militarum) lose badly to everything fast. The most plausible
+explanation is the one §2 already argues: this engine has **no screening and no reactive fire**,
+so a melee army crosses the board and arrives intact. A blob cannot deny a corridor and there is
+no Overwatch. That points back at formations (F1–F3), and it should be tested by building them
+rather than asserted here.
+
+#### What the mirror match does establish
+
+The one validation available without external ground truth is an army playing *itself*: if that
+is not near even, every win rate the simulator reports inherits the bias. Added to
+`tests/airun.js`, 24 games a run:
+
+| across four runs | | |
+|---|---|---|
+| AI vs random | 30–0, 28–2, 28–2, 29–1 | stable, ~97% |
+| mirror, P0 vs P1 | 13–11, 11–12, 8–16, 12–11 | centred on even |
+| mean VP, P0 vs P1 | within 1–5% | no seat bias |
+| **whoever went first won** | **54%, 78%, 67%, 61%** | **mean ~65%** |
+
+So the harness is fair between seats, and going first is worth about the same from either seat.
+Both players provably take the same number of turns — that is now asserted, and writing the
+assertion found a bug in the test itself: hooking `startTurn` after `AI.deployAll()` misses the
+first player's opening turn, because completing deployment calls `beginBattle()`.
+
+**The ~65% first-turn advantage is the finding worth acting on.** Real 40k tournament data puts
+it nearer 55%. Some of the gap is presumably real — this engine has no reactive play at all, no
+Overwatch and no counter-stratagems, so the first player takes objectives and then shoots the
+second player off them with no recourse. Whatever the cause, it is large enough that turn order
+is a bigger effect than most list differences, which has a practical consequence:
+
+> **A 12-game matchup measures the roll-off, not the lists.** `tools/simulate.js` now prints the
+> first-turn split alongside the win rate so a lopsided result can be recognised for what it is.
+> Use a few hundred games before believing a gap of less than about 15 points.
+
+### 3E. The data fix is necessary but not sufficient — nothing PLAYS two of the three
+
+Having the ability on the datasheet and having the game act on it are different claims, and
+`tools/reserve_census.js` asks the second one: it builds 40 cached tournament armies and puts
+`Game.canDeepStrike` / `scoutDistance` / `canInfiltrate` to the engine directly.
+
+| on the board, 460 units across 40 armies | before §1 | after §1 | does a simulated game act on it? |
+|---|---|---|---|
+| can Scout | 1 (0.2%) | **50 (10.9%)** | **yes** — `resolveScoutMoves()` runs in `beginBattle()` |
+| can Deep Strike | 21 (4.6%) | **121 (26.3%)** | **no** |
+| can Infiltrate | 4 (0.9%) | **37 (8.0%)** | **no** |
+
+Two dead ends, both confirmed by grep across `js/`:
+
+1. **Nothing ever puts a unit in reserve.** `Game.setReserve` is called from `tests/reserverun.js`
+   and nowhere else — not `js/ai.js`, not `js/ui.js`. The whole 20.01–20.03 strategic reserves
+   implementation (reserve cap, round-2 arrival, ingress, the round-3 enemy-zone restriction,
+   20.04's "more than 9\" from any enemy") is correct, tested, and unreachable in play. 121 units
+   *could* Deep Strike; none do.
+2. **`canInfiltrate` has no consumer at all.** It is defined at `js/engine.js:1773` and read
+   nowhere. `deployUnit` gates on `inZone` alone, so Infiltrators does not widen a deployment zone.
+   37 units have an ability that does literally nothing.
+
+So the §1 fix bought a real change to *Scouts* — from one unit in forty armies to fifty, applied
+automatically before every battle — and banked the other two for whenever something uses them.
+
+#### Both are now wired up — DONE 2026-08-05
+
+- **`Game.infiltrateLegal`** implements 24.20: set up anywhere more than **8"** (not 9" — that
+  is the 11th-edition distance, the same `RESERVE_SAFE` 24.09 and 24.32 use) from the enemy
+  deployment zone *and* every enemy unit. `deployUnit` takes that path only when
+  `canInfiltrate` is true, so ordinary deployment is untouched and cannot be loosened.
+- **`AI.chooseReserves`** holds DEEP STRIKE units back before deployment, up to
+  `RESERVE_SHARE` (a third of the army — a guess, see below) and inside the 20.01 half-army
+  cap, shortest reach first. **Only** Deep Strike units: without it a unit arrives within 6"
+  of a battlefield edge (20.04), which is further from the fight than where it would have
+  deployed, so reserving it is a straight loss.
+- **`AI.takeReserves`** ingresses them in the Movement phase from round 2, scoring arrival
+  spots for objectives and proximity to a target, with a grid-scan fallback because
+  `cullReserves` destroys anything still in reserve at the end of round 3.
+- **`AI.deployOne`** considers infiltrate positions on the same scale as in-zone ones and
+  takes them only if they score higher, so this cannot make deployment worse.
+
+Measured over 10 games of a real T'au list against a real World Eaters list: ~450 pts per
+player reserved, 66 ingresses, **0 culled**, 47 units deployed outside their zone by
+Infiltrators. `tests/ingressrun.js` guards all of it.
+
+> **`RESERVE_SHARE = 0.33` is invented and flagged as such.** 20.01 permits half. Committing
+> more concedes the round-2 objectives, since primary scoring starts before reserves can
+> arrive; committing less wastes the ability. It is a starting point to be measured with
+> `tools/archetype.js`, not a result.
+
+#### And it did NOT rescue the gunlines — which is the useful part
+
+Re-running the same round-robin with reserves and infiltrate live:
+
+| 16 games/pair, same lists, same data | reserves inert | reserves live |
+|---|---|---|
+| melee share of cross-archetype games | 73% | **69%** |
+| decided games | 143 | 142 |
+
+**Read that as "no change".** At n≈142 the standard error on a proportion near 0.7 is about
+3.8 points, so a 4-point move is one standard error. Nothing here says reserves helped.
+
+The experiment was a fair test — the gunlines really can Deep Strike:
+
+| list | units | Deep Strike | Infiltrators | Scouts | reserved |
+|---|---|---|---|---|---|
+| T'au Empire | 14 | 6 | 5 | 4 | **600 pts** |
+| Astra Militarum | 14 | 1 | 2 | 0 | 150 pts |
+| Necrons | 13 | 2 | 0 | 0 | 245 pts |
+| World Eaters | 13 | 2 | 2 | 4 | 300 pts |
+| Orks | 12 | 1 | 0 | 0 | 175 pts |
+| Adeptus Custodes | 13 | 3 | 0 | 3 | **605 pts** |
+
+T'au reserves more than anyone and still loses 3–1–12 to World Eaters. And the two biggest
+per-pair swings are both *against Adeptus Custodes* (Necrons 8–1–7 → 13–0–3, Astra Militarum
+8–0–8 → 11–1–4) — the army that reserves 605 pts. The most plausible reading is not that the
+gunlines learned to Deep Strike; it is that **Custodes hurt itself by holding a third of its
+army off the board while primary scoring runs**, which is `RESERVE_SHARE` doing real damage
+and is worth a sweep before anyone trusts it.
+
+#### The RESERVE_SHARE sweep — underpowered, and left alone because of it
+
+`node tools/archetype.js -n 12 --reserve X`, four values, ~107 decided games each:
+
+| reserveShare | melee share | 95% CI | vs the 0.33 default |
+|---|---|---|---|
+| 0.00 (control, reserves off) | 71.3% | [62.8, 79.8] | −4.6 pt, z = −0.77 |
+| 0.20 | **64.5%** | [55.4, 73.6] | −11.4 pt, z = −1.85 |
+| **0.33 (current)** | 75.9% | [67.9, 84.0] | — |
+| 0.50 (the 20.01 maximum) | 77.1% | [69.1, 85.2] | +1.2 pt, z = +0.21 |
+
+**Not one of these differences is significant, so the constant was left at 0.33.** Every
+interval overlaps every other. The most interesting cell — 0.20 coming in 11 points below the
+default — reaches only z = −1.85 (p ≈ 0.06), and acting on that would be exactly the mistake
+§3D already records once: the "50/50 melee split" that was written up as a result and turned
+out to be a coincidence of a half-corrected dataset.
+
+What the sweep is good for is sizing the next one. To resolve a 6-point difference at 95%
+confidence needs about **450 decided games per arm** — roughly `-n 50`, four times this run.
+That is a couple of hours of wall-clock, and worth doing before anyone tunes this number.
+
+The weak pattern, recorded so a bigger run can confirm or kill it: reserving *a little* (0.20)
+looks better for the shooting armies than reserving none, and reserving *a lot* (0.50) looks
+worse than either. 0.50 also has the run's odd first-turn figures (60% cross-archetype, 72%
+within), which is what a high-variance, half-the-army-off-the-board configuration would look
+like.
+
+#### 3G. MEASURED PROPERLY, 2026-08-06 — there is no archetype effect
+
+`tools/rank_lists.js` replaces `archetype.js`: a stratified sample of the corpus, every pairing
+played, a Bradley-Terry fit with bootstrap intervals, and the archetype split reported as a
+*derived* statistic beside its control. **14 lists, 91 pairings, 546 games.**
+
+| | |
+|---|---|
+| melee share of cross-archetype games | **54.7%**, 95% CI **[48.9, 60.4]** — on the INVENTED boards; 58.4% [52.1, 64.7] on the published cards, see the 2026-09-10 addendum |
+| lopsidedness, cross-archetype | 63.1% over 49 pairings |
+| lopsidedness, within-archetype (the control) | **65.7%** over 42 pairings |
+
+**The interval includes 50%, so no archetype effect is demonstrated.** And the control is
+*higher* than the treatment: two lists of the same archetype differ as much as two of different
+archetypes. "Melee wins 73%" is dead — it was one list per faction, and the six it happened to
+pick.
+
+What is real is the spread between lists, which is enormous:
+
+```
+  1  17.586  [7.60, 48.73]  melee     Chaos Daemons        (Player A)
+  2   7.325  [4.20, 18.95]  melee     Emperor's Children   (Player B)
+  3   5.987  [3.48, 12.46]  shooting  Chaos Space Marines  (Player C)
+ ...
+ 13   0.133  [0.06, 0.22]   shooting  Aeldari              (Player L)
+ 14   0.127  [0.07, 0.19]   melee     Genestealer Cult     (Player M)
+```
+
+(The corpus keys each list by the real person who played it. Role labels are used wherever a
+run is quoted in this repo; `tools/rank_lists.js --anon` prints them that way.)
+
+A factor of ~138 between best and worst, with non-overlapping intervals at the extremes — and
+**both archetypes at both ends**. Archetype does not order the list; the list does.
+
+**Two cautions on the ranking itself.**
+
+1. **It is unvalidated.** It does not track tournament record — Dark Angels went 7-0-0 and ranks
+   7th, Chaos Daemons went 5-0-0 and ranks 1st. That is not evidence the ranking is wrong,
+   because every cached list is undefeated or X-1 and so the records barely discriminate. It is
+   the §3D ground-truth problem, still open: the corpus has almost no outcome variance to
+   correlate against.
+2. **The middle of the table is noise.** Ranks 5-11 have overlapping intervals. Read the top
+   three and the bottom two; do not read rank 7 against rank 8.
+
+**A run was thrown away to get here.** The first ranking included a list that built to *zero
+units* — `report.missing.length` is 0 for an empty army, because there were no units to fail to
+match — so it lost all 84 of its games and handed six free wins to everything above it. About
+5.8% of the corpus (29/503) parses to zero units, which matches the documented 474/503 and is
+not a regression. The tool now rejects on unit count and points and prints what it rejected.
+Third time this project has been bitten by a silent build failure reading as a result.
+
+#### 3F. Formations did not move it either — and the metric is the problem
+
+F3, measured with formations live and the AI using them (`tools/archetype.js -n 12`):
+
+| | melee share | n |
+|---|---|---|
+| circle footprint, reserves live | 69% | 142 |
+| oriented rectangle, huddle only (F1b) | 74% | 108 |
+| **formations live, AI forms up (F3)** | **74%** | 108 |
+
+Formations changed the melee share by **nothing at all** — F1b and F3 are the same number.
+That is now three hypotheses tested and three disconfirmed: core abilities (§1), Deep Strike
+and reserves (§3E), and screening (here). Each was the leading candidate when it was tested.
+
+**When three good hypotheses in a row fail to move a number, suspect the number.** It does not
+survive the obvious check. If "melee beats shooting" were the effect, matchups *within* an
+archetype should be roughly even. They are not — they are worse:
+
+| | mean \|margin\| over pairs, 50% = even |
+|---|---|
+| cross-archetype (shooting vs melee) | 70.4% |
+| **within-archetype** (shooting vs shooting, melee vs melee) | **77.8%** |
+
+Every within-archetype pair lands between 67% and 100%. Two shooting armies playing each other
+are *more* lopsided than a shooting army playing a melee one. And the cross-archetype cells are
+not consistent either: T'au beats Adeptus Custodes 11–1 while losing to World Eaters 2–10, which
+no archetype effect can produce.
+
+**So the archetype label explains nothing.** What the harness measures is that these six
+particular lists have a strong, largely transitive strength ordering, and "melee 73%" is an
+artifact of which six were picked — one cached list per faction, chosen as `corpus.find(...)`,
+i.e. whichever happened to be first. §3D has been reading a list-selection effect as an
+archetype effect since it was written, and every subsequent number inherited it.
+
+None of the work it motivated is wasted: reserves, Infiltrators and formations are all real
+rules the engine was missing, and F1's footprint is a better abstraction on its own merits. But
+they were justified by a measurement that could not have shown what it was asked to show.
+
+**What to do instead**, before any further balance work:
+
+1. **Many lists per archetype, not one.** The corpus holds ~25 per faction. Sample 5–10 a side
+   and report the *distribution*; a single pair measures the pair.
+2. **Report within-archetype as the control it is.** `tools/archetype.js` already prints it —
+   it was there in every run above, and it contradicted the headline the whole time. A control
+   that is never compared against the treatment is decoration.
+3. **Rank lists, not archetypes.** The transitive ordering is the signal here, and it is the
+   thing the project actually wants: *is my list any good?*
+
+**So Deep Strike is not the missing mechanism.** It was the leading alternative to the
+screening explanation, it is now live and properly exercised, and the skew did not move. That
+is a genuine (if negative) result and it strengthens the case for formations F1–F3: the
+remaining hypothesis in §2 — no screening, no reactive fire, so a melee army crosses the board
+intact — is now the one left standing rather than merely the one preferred.
+
+### Tier 2 — substantial, well-understood
+
+**~~E. Close the remaining rules items.~~ — DONE 2026-08-05.** C6 charge ordering, then M1
+shooting types, M3 pile-in/consolidate, M5 overrun, M6 melee multi-targeting,
+M7 reserves/ingress/scout/plunging fire, and 12.04 alternating activation. The prediction that
+M3/M5 would be "much easier after formations" **did not hold** — both were done without
+formations, because `moveToward` on the blob centre plus derived model points was enough.
+See `docs/ENGINE_DELTA_11E.md` for the per-item reasoning and
+`tests/{shootrun,fightrun,reserverun,meleerun}.js` for the coverage.
+
+**F. Wargear that costs points and changes the datasheet.**
+Today the option tree filters *which weapons* a unit carries, correctly, but paid wargear does
+not add its points and BattleScribe `modifiers` are ignored. Implementing the modifier
+interpreter is the difference between "roughly the right list" and "the list New Recruit would
+export". Effort: medium-high. Risk: medium — modifiers are a small conditional language.
+
+**G. Army validation.** Does this list obey the rules? Points limit, one Warlord, Epic Hero
+uniqueness, Battleline minimums, detachment restrictions, enhancement limits. The data to do it
+is mostly present (constraints are extracted). Effort: medium. Risk: low.
+
+### Tier 3 — valuable, not urgent
+
+**H. Real terrain layouts.** 25 of 45 are unpublished upstream. Could be reconstructed by hand
+from the 20 we have plus the layout images. Tedious, high fidelity payoff for mission play.
+
+**~~I. Deployment as part of the layout (C9).~~ — DONE 2026-08-05** for published layouts:
+a layout carries its own `dispositions` and `zones(w,h)`, and the builder offers only the
+layouts legal for the two chosen Force Dispositions. Invented layouts still use the
+independent deployment maps.
+
+**J. Replay and analysis.** The engine already serialises. A turn-by-turn replay with a VP graph
+would make batch results interpretable rather than just a number.
+
+**K. New Recruit round-trip.** Import works well. *Export* to a New Recruit / BattleScribe roster
+would close the loop for real-world use.
+
+**L. Mobile/touch layout.** The board is canvas and the UI is CSS grid; it is not far off.
+
+### Explicitly not worth doing
+
+- **A rules-text search UI.** The rules are extracted and readable; a search box over 129
+  sections is a day of work for something a PDF reader already does.
+- **Multiplayer / networking.** Hotseat plus batch simulation covers the stated use.
+- **3D or model-accurate rendering.** The abstraction level is deliberate.
+
+---
+
+## 4. Recommended sequence
+
+The argument for this order is that each step makes the next one cheaper or more meaningful.
+
+```
+1. ~~Primary scoring (B)~~  — DONE, with Objective Actions (M8)
+2. ~~Batch evaluation (D)~~ — DONE; tools/simulate.js runs real tournament lists
+3. ~~AI opponent (C)~~      — FIRST CUT DONE; beats random 29-1
+4. ~~The importer~~         — DONE; tools/audit_rosters.js reads zero over 179 lists
+5. ~~Rules cleanup (E)~~    — DONE; the ledger has no open items. Taken BEFORE
+                                 formations, at the user's explicit direction:
+                                 "stop simulating just get the game right"
+6. ~~Core abilities data~~  — DONE 2026-08-05, and it WAS code. Not the PDFs:
+                                 BSData had them all along as rule infoLinks.
+                                 398 -> 1,114 datasheets. See §1.
+                                 RE-MEASURE the balance numbers below; they
+                                 were taken on a board where almost nothing
+                                 could Deep Strike, Scout or Infiltrate.
+7. ~~AI reserves + Infiltrators~~ DONE 2026-08-05. See §3E. 24.20 infiltrate
+                                 deployment, AI reserve selection and ingress.
+                                 tests/ingressrun.js, 23 assertions.
+8. ~~Formations F1~~        — DONE 2026-08-06, split into F1a (accessor layer,
+                                 provably a no-op) and F1b (oriented rectangle).
+9. ~~Formations F2-F3~~     — DONE 2026-08-06. Screening IS real and tested
+                                 (tests/formrun.js) — and it did NOT move the
+                                 melee skew either. That is the third failed
+                                 hypothesis, and it is what exposed the metric.
+10. ~~Sample the corpus properly~~ DONE 2026-08-06. It looked settled and was not:
+                                 read the 09-10, 09-11 and 09-18 addenda, which
+                                 overturn this entry twice. The original note follows.
+                                 there is NO archetype effect. 14 lists, 546 games,
+                                 melee 54.7% with a 95% interval of [48.9, 60.4],
+                                 which includes 50%. The within-archetype control is
+                                 MORE lopsided than the cross-archetype figure. What
+                                 is real is a ~138x spread between individual lists,
+                                 with both archetypes at both ends. (~138x is a
+                                 selection statistic; see the 09-18 addendum.) tools/rank_lists.js
+                                 reports it as a Bradley-Terry ranking with CIs.
+                                 The original note follows, for the record. See
+                                 3F. archetype.js takes ONE list per faction, so
+                                 "melee 73%" measures list selection, not
+                                 archetype. Sample 5-10 a side from the ~25 per
+                                 faction already cached, report a distribution,
+                                 compare against the within-archetype control
+                                 that has been printed and ignored all along.
+11. ~~Human recording -> demos~~ DONE 2026-08-08. Every battle is recorded and
+                                 replayed into data/demos.jsonl for behavioural
+                                 cloning. Doubles as the strongest conformance test
+                                 in the project, because it measures what fraction
+                                 of a HUMAN's decisions the action space can express.
+                                 (2026-08-09: the four recordings turned out to be
+                                 AI self-play, so nothing human has been measured
+                                 yet — see item 12.)
+12. ~~Close the replay desync~~ DONE 2026-08-09. Desync 10 -> 0, UNEXPECTED
+                                 unmatched 16 -> 0, projection error 0.15" -> 0.00".
+                                 Three causes, none of them the seed or the armies,
+                                 and the hypothesis above held in substance but not
+                                 in mechanism: none of the 16 was an action-space
+                                 gap, but only 10 were downstream of the desync —
+                                 the other 6 were a second replay bug the desync
+                                 count could not see. Also: the four recordings
+                                 turn out to be AI SELF-PLAY, not human games.
+                                 The full account is under "The replay desync"
+                                 below; tests/recrun.js holds the claims.
+13. ~~Record a human corpus~~ DONE 2026-09-10. Two hotseat games exist, both replay
+                                 with desync 0, and the move projection error on the HUMAN
+                                 rows is mean 1.19" / median 0.85" / p90 2.69". Getting there
+                                 found that every node tool was replaying on the wrong board —
+                                 see the 2026-09-10 addendum. The original note follows.
+                                 STILL NEXT, and it is not a coding task. The recorder is
+                                 proven (desync 0, final state identical) and now
+                                 labels who played, so the only missing ingredient
+                                 is games. `python serve.py`, play hotseat, and each
+                                 battle saves itself to data/recordings/ tagged
+                                 ['human','human']. Then `node tools/build_demos.js
+                                 --report` and read the MOVE PROJECTION ERROR: on
+                                 self-play it is 0.00" by construction, because the
+                                 AI only ever moves to a candidate. A human does
+                                 not, so the first human game is the first real
+                                 measurement of whether the action space can express
+                                 human play — the question item 11 was named for and
+                                 has never actually asked. If that error is large,
+                                 widen AI.candidates() BEFORE spending GPU time.
+14. Behavioural cloning     — then, and only then, the thing the recording was for.
+                                 The user has an RTX Ada available for it. Filter
+                                 demos.jsonl on `driver` first: training on the
+                                 self-play rows clones the opponent, not the player.
+15. ~~Terrain height~~      — DONE 2026-09-09, merged. Walls and firing decks, 13.06 climbing
+                                 charged in both directions, 03.04 engagement's vertical term,
+                                 A.13 objectives', and 22.05's main plunging-fire clause, which
+                                 had never been implementable. Reachable from ui.js, ai.js AND
+                                 env.js. What is NOT done: 03.03 coherency's vertical term is a
+                                 no-op while z is per-unit, and 06.01 true line of sight needs
+                                 model heights that no datasheet publishes. Both wait on
+                                 per-model placement. The original note follows.
+                                 the largest genuinely open engine item, and now the only
+                                 one left in 13.06 as well: 22.05's second clause, 03.04's
+                                 vertical component, the climb rules, the 2" clause that
+                                 lets any model step over a low wall, and ending a move on
+                                 an upper surface. The 2026-09-01 movement audit closed
+                                 everything in 13.06 that does NOT need height.
+16. Validation (G) + wargear points (F)
+```
+
+**Note the reordering.** This document long argued for formations before rules cleanup. The user
+overrode that on 2026-08-05 — *"stop simulating just get the game right as close as possible, we
+will setup the simulation after"* — and the override was correct: rules fidelity is a
+prerequisite for believing any measurement, and two of the rules items (M3, M5) turned out not to
+need formations at all. **Get the game right first, then measure it.**
+
+### The replay desync — closed 2026-08-09 (item 12)
+
+The diagnostic that unlocked it was embarrassingly cheap: `build_demos.js` had been
+accumulating refusals into a `desyncBy` map since the day it was written and **never
+printing it**. Printed — with the recording, action index, unit and the engine's own
+error per refusal — all ten were one recording, all positional ("overlapping a friendly
+unit", "too far — 11.9\" of 9\""), all in the Movement phases of rounds 3–5. Ten
+independent failures do not look like that; one upstream position error compounding for
+three rounds does.
+
+**First finding: the corpus is not human.** Every transcript regenerates
+byte-identically from `AI.deployAll` + `AI.playGame` with its stored seed and config,
+so the four recordings item 11 describes as human games are **AI self-play**, made by
+an uncommitted scratch script. Item 11's headline claim — "what fraction of a *human's*
+decisions can the action space express" — has therefore never been measured; what was
+measured is the round-trip fidelity of recording the scripted AI, which is the right
+prerequisite and a weaker claim. The script is committed now
+(`tools/record_selfplay.js`, `--regen` rebuilds the corpus in place), because a
+recording-format change is worthless to a corpus that cannot be regenerated.
+
+**Cause 1 — an engine call the recorder never saw (all 10 refusals).** record.js wraps
+the Game methods a driver calls, and `js/ai.js:549` calls `overrunPileIn()` — the extra
+pile-in a 12.06 overrun fight grants, a real move of up to 3" — on the engine
+*directly*. One successful overrun in 759 actions, never on tape: on replay the unit
+stayed put, and rounds 3–5 inherited the error. One unrecorded 3" move was the entire
+1.3%. Recorded as its own action kind now.
+
+**Cause 2 — the same shape, 0.1" at a time.** ai.js also re-runs `pileInStep` on every
+`takeFight` iteration, which moves any unit that became engaged *mid*-phase (dragged in
+by an enemy's overrun) — outside every wrapped call, so also off the tape. This one was
+caught not by the desync count (the replay refused nothing) but by asserting that the
+replayed game's **final state — positions included — equals the recorded game's**. A
+desync of zero is necessary, not sufficient; the fingerprint is the real claim, and it
+is the one `tests/recrun.js` asserts. `pileIn` and `consolidate` are wrapped now; the
+recorder's depth guard keeps the engine-internal invocations (inside `nextPhase` /
+`markFought`) off the tape, so only driver-initiated ones are recorded.
+
+**Cause 3 — driver-owned state the engine reads (the 6 unmatched shoots).** `u.shot`
+was written by every driver — ai.js, ui.js and env.js each set it after calling
+`resolveAttacks` — and read by the engine (10.02's once-per-turn, 13.09's two-turn
+Hidden memory). The replay is a fourth driver, and it forgot: on replay nothing ever
+counted as having shot, `shotLastTurn` never latched, and six recorded shots at 16–19"
+came back "not offered" because the target still read as Hidden behind its dense area —
+in the real game it had shot the turn before and lost the protection. The engine sets
+the flag itself now. State the engine reads, the engine writes.
+
+**What the numbers now say.** 761 actions, 642 matched (84.4%), **desync 0, unexpected
+unmatched 0**, and the move projection error is 0.00" at every quantile — the old 7.26"
+max was drift wearing a projection-error costume. The hypothesis item 12 carried — that
+the 16 unexpected-unmatched were downstream of the desync rather than an action-space
+gap — **held in substance and failed in mechanism**: none of the 16 was a gap, but only
+10 were the desync. The other 6 were a second replay-fidelity bug the desync count was
+structurally unable to see, because `resolveAttacks` returns a report rather than a
+refusal. That is the same lesson §3F taught: the number being watched was not measuring
+the thing being reasoned about.
+
+**What this does not establish** is anything about human play. The 84.4% match rate is
+the scripted AI replayed against its own candidate generator, and the 119 expected
+unmatched are the kinds the env deliberately does not model (deployment, markFought,
+rollCharge, and now the forced overrun/pile-in moves). No human corpus exists yet; when
+one is recorded, it will at least be recorded by a recorder that is proven to reproduce
+the game it watched.
+
+**Postscript, same day: a transcript now records who drove each seat.** Finding out the
+corpus was synthetic took an experiment, because the files did not say. That is a fine
+thing to discover once and an unacceptable thing to leave in place, since a human game
+saves into the *same* `data/recordings/` directory as a synthetic one and
+`build_demos.js` globs the directory — so the first real game played would have merged
+into the self-play corpus with nothing to separate them afterwards, and a cloned agent
+would have been part-cloning the AI it is meant to beat. `js/record.js` takes
+`drivers` from whoever starts it (`['human','human']` from the hotseat app,
+`['ai','ai']` from `record_selfplay.js`), defaulting to `['unknown','unknown']` because
+an unlabelled tape should be loud rather than plausible; every row of `demos.jsonl`
+carries its seat's driver; the report prints the mix and warns on a mixed one. The four
+synthetic recordings were regenerated to carry it — same actions, same VP, so the
+label is all that moved.
+
+This is the fourth time this project has been bitten by a data artifact that did not
+record where it came from (the scratch round-robin in §3D, the uncommitted recording
+script above, the two silent build failures in §3G). The pattern is worth naming: **an
+artifact that cannot say how it was made will eventually be assumed to have been made
+the way you wanted.**
+
+**Everything that was blocking is now unblocked, and the bottleneck has moved — twice.** The
+corpus, the batch harness, the missions, an opponent that plays them and an importer that builds
+armies at their true size all exist and are tested; `tools/audit_rosters.js` reads zero across
+179 lists. The simulator says melee wins 73% of cross-archetype games, and the most plausible
+cause looked like the one §2 argued from the start: **no screening and no reactive fire**, so a
+melee army crosses the board intact.
+
+> **That reading did not survive being tested.** Formations were built (F1–F3, 2026-08-06),
+> screening is real and covered by `tests/formrun.js`, and the melee share did not move — 74%
+> with formations against 74% without. It was the third hypothesis to fail, and the failures
+> are what exposed the metric: the skew is an artifact of sampling one list per faction. See
+> §3F. The paragraphs below are kept as the record of an argument that turned out to rest on a
+> measurement that could not support it.
+
+The original argument for putting formations first — that the AI needs a board where position
+means something — still stands, and §3D contains a hint that it may be the explanation for the
+melee skew. But it should be settled by measurement rather than by rewriting the geometry on a
+hunch, because F1 is a day of work and all the risk in the project lives there.
+
+---
+
+## 4b. DONE — terrain layouts (2026-08-04 to 2026-09-02)
+
+**State: 20 of 20 transcribed, audited and playable.** `tools/pair_layout.py`
+drafts a half-board file from a card by pairing every piece with its 180-degree
+partner and averaging the two independent measurements, and types each objective
+off the ICON'S OWN COLOUR (the legend colours them; position is not reliable —
+a no-man's-land plate in a red corner samples as `home`). Each draft was then
+corrected against the printed labels and audited by a second pass over the image.
+
+The audit is what earned its keep: two cards carried INVENTED GEOMETRY (two
+baseplates transcribed as one stepped polygon, filling in real board between
+them; a continuous column split in two with a slanted edge invented to close the
+gap), one ruin drawn as a hollow rectangle was transcribed as a solid slab, and a
+label chip's edge was read as a piece's edge — the trap this document already
+records, which one transcriber's third pass used to "correct" a right value into
+a wrong one.
+
+Four cards deliberately carry no `zone:` lines: they draw Crucible of Battle,
+whose zones are true diagonal halves, and the bounding box of a diagonal half is
+nearly the whole board, so two boxes would overlap over most of the table and be
+worse than falling back to the named deployment map.
+
+The original state note follows.
+
+**State (2026-08-05): 1 of 20 transcribed and now correct; the measuring tool
+exists; the pipeline reaches the board.** 19 cards still to transcribe.
+
+### What changed on 2026-08-05
+
+**`tools/trace_layout.py` — the measuring tool that §4b said had not been built.**
+Colour segmentation rather than seeded outline tracing, because the fills separate
+cleanly once you stop using RGB distance. Two pairs are closer than they look and
+will silently merge: the red deployment zone is within 67 of the obstacle orange,
+and the blue zone within 28 of the wall green. Walls and obstacles are therefore
+matched by channel *ordering* (green has G>B, blue has B>G), never by distance.
+Plates are matched on fill alone — never on the black outline, because the sector
+grid lines are that same black and bridge every plate on the board into one blob.
+
+**The calibration was wrong and is now fixed.** The frame is the *centre line* of
+the printed border, not its outer edge: 25.409 px/in across and 25.375 down, two
+independently measured axes agreeing to **0.13%**. The old outer-edge reading gave
+25.64/25.55 — 0.34% — and made every measurement ~0.11" long. A piece's edge is
+the OUTER edge of its black outline, which is where the leader-line dots sit, so
+the colour mask (which stops at the outline's inner edge) is grown back out into
+its own outline. Checked: home plate left 5.04" and top 4.99" against printed
+`5 <-` and `5 ^`.
+
+**The symmetry check is free and is the real verifier.** The cards are 180-degree
+symmetric, so every piece gets measured twice, independently. The tool reports the
+residual per piece and names the ones it got wrong rather than averaging them away.
+On the transcribed card the two halves agree to a mean of **0.58"**.
+
+**`take-and-hold-vs-purge-the-foe-2.layout` re-done from those measurements.** The
+two centre objectives — the known defect — are now `platepoly:` with their real
+45-degree cut corners, at (18.2,23.1)…(19.4,25.4) and its mirror, not the small
+rectangle at (16.2,14.2)-(22.3,19.4) the first pass invented. Every printed label
+on the card is recorded in the file as the check its measurement had to reproduce.
+
+**layouts.json was orphaned and is now wired in.** Nothing loaded it, and it could
+not have been loaded: it is written in card coordinates (44x60 portrait, top-left
+origin) while the engine wants 60x44 landscape, centre origin. `to_engine()` in
+build_layouts.py does the conversion — the map is `(x,y) -> (y, 44-x)`, whose
+determinant is +1, so the layout is *rotated*, not reflected. A reflected board is
+a different board and reflecting one silently would be exactly the invented data
+this project tries not to ship. `js/layouts.js` appends the published cards to
+`TERRAIN_LAYOUTS` (fetch when served, degrading to the built-ins over `file://`).
+
+**C9 is closed for published layouts.** The card draws its own deployment zones, so
+a layout that states them now overrides the separately chosen deployment map.
+
+**`tests/layoutrun.js`** — 21 assertions: the conversion lands on the board, six
+typed objectives, 180-degree symmetry holds in *engine* coordinates (worst 0.00"),
+the card's zones beat the chosen map, and a full game deploys and plays out on it.
+
+### Still to do here
+
+- **19 cards.** The tool measures them all without crashing and the frame
+  calibration is consistent across every one (25.34–25.42 px/in), but the symmetry
+  residual runs 0.6–3.3" — so each still needs the flagged pieces corrected by
+  hand against the printed labels. It proposes; it does not transcribe.
+- Objective icon detection finds 2–6 of the 6 per card; the misses have to be
+  named by eye.
+- Deployment zones are captured as bounding boxes. The real boundary is a shallow
+  S-curve through the centre, approximated here as the straight quadrant split.
+- Walls still render as filled slabs rather than thin L-shapes.
+
+### The original note, for the record
+
+**State: 1 of 20 transcribed, and that one is wrong in a known way.**
+
+`data/missions/layouts/with-measurements/` holds **20 fully-dimensioned layout cards** —
+downloaded 2026-08-03 and unused until now. Each gives the board size, the deployment map by
+name, six typed objectives, baseplates with inch measurements, ruin walls, obstacles and both
+deployment zones. The engine's own 8 layouts are still my inventions.
+
+Built so far:
+- `tools/build_layouts.py` — parses `layouts/*.layout`, validates (6 objectives, 2 homes,
+  nothing off-board, rotational-symmetry error), writes `data/missions/layouts.json`.
+- Format: `plate:/wall:/obstacle: x1 N y1 N x2 N y2 N [rot N]`, plus
+  `platepoly:/wallpoly:/obstaclepoly: (x,y) (x,y) …` for irregular pieces, and
+  `mirror: yes` which generates the 180-degree partner of every piece.
+- **The engine is now polygon-native**: `Game.areaPoly(a)` returns `a.poly` when present,
+  else `rectPoly(a)`. Everything downstream (cover, Hidden, objective control, movement) already
+  worked on polygons, so this was a one-line change. `scaleAreas` and `render.js` handle polys.
+- `layouts/take-and-hold-vs-purge-the-foe-2.layout` — FIRST PASS, do not trust.
+
+**Known wrong in that first pass:** the two centre objectives are large irregular plates with
+45-degree corner cutouts and were approximated as small rectangles — they render badly and are
+the exact case `platepoly:` exists for. One plate near the top-centre `9^ / 19.6^` obstacle is
+missing entirely. Walls render as filled slabs rather than thin L-shapes. The deployment-zone
+shape is eyeballed and should come from the deployment map instead.
+
+### Hard-won facts for whoever picks this up
+
+- **Board frame** for these cards: x 262..1390, y 750..2283 px; **25.64 px/in across, 25.55
+  down** (0.4% agreement, which is what confirms the frame). Board is **44 wide x 60 tall as
+  drawn**, attacker at the top.
+- **THE TRAP.** A measurement label belongs to a *dot*, and the dot is not always on the piece
+  you assume. `20 ^` beside the home plate is the top edge of the small wall *below* it, not the
+  plate's bottom. Matching labels to pieces by eye is unreliable — **measure pixels, use the
+  printed numbers as the check**, not the other way round.
+- Outline scanning is precise: a row/column slice for thick dark runs found the home plate's left
+  edge at 5.07" and top at 5.09", matching the printed `5 <-` / `5 ^` exactly.
+- **Automatic plate segmentation does not work.** Tight colour thresholds fragment on the diagonal
+  hatching (179 pieces); loose ones leak through the paper grid. Plate fill is ~(224-230,…),
+  paper is (239,236,227) — separable, but the hatch lines defeat flood fill. Seeded outline
+  tracing per plate is the approach that should work; it has not been built.
+- Walls (green) and obstacles (orange) *do* segment cleanly — 24 and 20 found automatically.
+- **The layouts are 180-degree rotationally symmetric.** Verified: home plate y 5.4..16.4 mirrors
+  to 43.6..54.6 exactly. So transcribe half and let `mirror: yes` do the rest.
+- This work also closes **C9** (deployment is part of the layout; 6 typed objectives) — the cards
+  state both.
+
+## 5. Debt and traps
+
+Things a future session should know before touching them.
+
+- **Points are per-army, not per-datasheet.** A Chaos Rhino is 65 / 75 / 80 for Chaos Space
+  Marines / World Eaters / Thousand Sons. `armies.json` rows carry the tiers; the catalogue's own
+  `u.mfm` is a best-effort fallback and can be another army's price. Anything that prices a unit
+  must take tiers from the army context. `tools/audit_points.py` guards this.
+- **The MFM prices Legends datasheets without tagging them.** An army's MFM unit count is always
+  larger than what the builder lists. That gap is expected; do not "fix" it.
+- **`const` at the top of a `vm` script is not a property of its global.** Every headless harness
+  must pull its bindings via `vm.runInContext('({Game, FACTIONS, ...})', ctx)`.
+- **Chrome caches scripts aggressively.** `serve.py` now sends `no-store, must-revalidate`;
+  before that, an edited `js/data.js` silently kept serving the old version.
+- **Attachment is a reference cycle** (`host.leaders` ↔ `leader.attachedTo`). Anything that
+  `JSON.stringify`s a unit must go through `Game.packUnit` / `Game.relink`.
+- **The hand-written YAML reader in `update_mfm.py`** has been wrong twice about quoting. A quote
+  only opens a scalar where a scalar can start; `Assassins' Eye` is not quoted.
+- ~~**Test suites live in the session scratchpad, not the repo.**~~ Done 2026-08-05:
+  all suites are in `tests/` with a README. 21 suites, all passing.
+- **`layouts.json` and the engine use different coordinate systems.** The card
+  transcriptions are 44x60 portrait with a top-left origin; the engine is 60x44
+  landscape with a *centre* origin (see `rectPoly`). Anything that touches
+  `layouts/*.layout` is in card space; anything past `to_engine()` is in engine
+  space. Do not mix them — they differ by a rotation *and* an origin shift, and
+  both are easy to get half-right.
+- **"Implemented and tested" does not mean "reachable".** Strategic reserves
+  (20.01–20.04) pass `tests/reserverun.js` in full and are dead in every real
+  game, because `setReserve` has no caller outside that suite; `canInfiltrate`
+  has no caller at all. A conformance ledger tracks whether the *rule* is
+  written, not whether anything invokes it. When closing a ledger item, grep for
+  a caller in `js/ai.js` and `js/ui.js` before calling it done — and prefer
+  `tools/reserve_census.js`-style checks that ask the engine about real armies
+  over checks that read the JSON.
+- **BSData's rule infoLinks are not profiles, and `Lib` indexes only profile-ish
+  nodes.** A rule node is `{id, name, description}` — no `profiles`,
+  `selectionEntries`, `entryLinks`, `costs` or `characteristics` — so it never
+  enters `by_id` and `lib.resolve()` on its `targetId` returns the link
+  unchanged. Read rule links by their own `name` (`core_from_catalogue`), not by
+  resolving them. This cost the project a whole PDF-extraction tool built on the
+  belief the data was not there.
+- **Do not hoist wargear-granted abilities onto the unit.** `core_from_catalogue`
+  reads the datasheet node and its model-level children only. Walking the option
+  subtree instead adds Deep Strike to a Reiver Squad (grav-chutes) and Feel No
+  Pain to anything that *could* take Artificer Armour. That is the same shape as
+  the Crusade Battle Trait leak that once gave 814 datasheets a free Scouts 9".
+- **`tools/trace_layout.py` proposes, it does not transcribe.** Its output is a
+  starting point to be corrected against the printed labels, not an answer. The
+  per-piece symmetry residual tells you which pieces to distrust.
+- **An imported army can be quietly undersized, and the points total will not
+  show it.** A roster's points are read from its text, not recomputed, so a squad
+  built at 3 models instead of 9 still reports 85 points and the army still adds
+  up to 2000. `node tools/audit_rosters.js` is the check and it exits non-zero on
+  any shortfall — run it after touching `js/roster.js` or `js/compendium.js`.
+- **A squad's size lives in two places and both must agree.** `def.models` is not
+  enough: the engine derives its 05.03 allocation groups from `def.profileMix`
+  when a datasheet has more than one model profile, so that is the number which
+  actually reaches the board. They are kept in step in `toDatasheet`.
+- **A state-changing engine call a driver makes directly must be in record.js's
+  WRAP list.** The replay desync was two instances of the same omission:
+  `overrunPileIn` (ai.js calls it straight on the engine) and `pileIn` /
+  `consolidate` (ai.js re-runs the step functions mid-phase). The recorder's
+  depth guard already sorts driver-initiated calls from engine-internal ones —
+  the only failure mode is the method not being wrapped at all. When adding an
+  engine method that moves or changes units and is callable from ai.js / ui.js /
+  env.js, add it to WRAP *and* to `apply()` in tools/build_demos.js; the
+  final-state fingerprint in tests/recrun.js is what catches the omission, and
+  the desync count alone does not (it only sees refusals, and drift refuses
+  nothing until rounds later).
+- **Do not add driver-side bookkeeping the engine reads.** `u.shot` was set by
+  three drivers and read by 10.02 and 13.09; the fourth driver (the replay)
+  forgot, and the result was six shots refused at targets that wrongly read as
+  Hidden. The engine owns the flag now (`resolveAttacks` sets it); the drivers'
+  own assignments remain as harmless redundancy. The same test applies to any
+  new flag: if `js/engine.js` reads it, `js/engine.js` must write it.
+- **`data/recordings/` is a MIXED directory, and `build_demos.js` globs it.**
+  Human games and `record_selfplay.js` output land side by side. Every
+  transcript carries `drivers` and every row of `demos.jsonl` carries the
+  `driver` of its seat — **filter on it before training**, or an agent meant to
+  clone the player clones a blend of the player and the AI. The report prints
+  the mix and says so when it is mixed; `tests/recrun.js` fails on any
+  unlabelled file. A tape written before 2026-08-09 reads `unknown`.
+- **A move projection error of 0.00" is a red flag on a synthetic corpus, not a
+  green one.** The AI only ever moves to a position `AI.candidates()` proposed,
+  so projecting its moves back onto that same list is exact by construction and
+  measures nothing. The metric only means something on human moves.
+- **Indentation is significant in one roster dialect and absent in another.**
+  New Recruit's long export reuses `•` at every nesting level, so only the indent
+  separates a model profile from its wargear — but some exports of the same
+  dialect are flush left, where the rule becomes "a profile is followed by a
+  bulleted line, wargear by bare ones". Do not trim before parsing.
+
+---
+
+## 6. One-line summary
+
+*Rewritten 2026-08-09. Each previous version of this section ended on a conclusion that the
+next month's measurement overturned — the importer fix, then a 50/50 melee split, then an
+archetype effect that did not exist. That is worth knowing before reading this one, because a
+summary is the thing most likely to be read and least likely to be re-checked.*
+
+**The data layer and the rules engine are both finished and verified.** 30 armies, 1,435 priced
+datasheets, 346 detachments, every points value audited; the conformance ledger has no open
+items; **42 test suites pass**, all seeded. Core abilities come from the catalogues, strategic
+reserves and Infiltrators are reachable in play rather than merely implemented, and a unit's
+footprint is an oriented rectangle with five formations rather than a circle.
+
+**The balance question is answered, and the answer is that the question was wrong.** There is
+no melee-vs-shooting effect: 14 lists over 546 games put melee at 54.7%, 95% CI [48.9, 60.4],
+**— re-opened 2026-09-10 and re-opened further on the 11th. That was measured on the eight
+invented layouts AND on the generic shared mission, because neither the twenty published cards
+nor js/primaries.js reached a node context. On the real boards scoring the real primary cards it
+is 64.4%, 95% CI [58.3, 70.5]. And then re-opened AGAIN on the 18th: that interval treats games
+as independent when archetype is assigned per LIST, and the list-level cluster bootstrap gives
+[39.1, 82.1], which contains 50%. **Nothing is established in either direction.** See the
+2026-09-10, 2026-09-11 and 2026-09-18 addenda before quoting this paragraph; the rest of it
+still holds.** The original text follows.
+
+and the within-archetype control is *more* lopsided than the cross-archetype figure. Four
+hypotheses were built and tested to explain the old 73% skew — core abilities, reserves and
+Deep Strike, screening via formations, and archetype itself — and every one moved it by
+nothing. It was an artifact of sampling one list per faction. What is real is a ~138x spread
+between individual **lists**, with both archetypes at both ends; `tools/rank_lists.js` reports
+it as a Bradley-Terry ranking with confidence intervals, and that ranking is internally
+consistent but **not validated against reality** (every cached list is undefeated or X-1, so
+there is almost no outcome variance to correlate against — §3G).
+
+**The project's centre of gravity has moved from rules to learning.** Every battle is recorded
+and replayed into `data/demos.jsonl` for behavioural cloning, and that replay turned out to be
+the most demanding conformance test here — though of a different thing than this section
+previously claimed. The four recordings are **AI self-play, not human games** (they regenerate
+byte-identically from `tools/record_selfplay.js`), so what has been proven is that a recorded
+game **replays exactly**: desync 0 of 761, unexpected-unmatched 0, projection error 0.00", and
+the replayed final state — positions included — identical to the recorded one
+(`tests/recrun.js`). The question item 11 was named for, what fraction of a *human's* decisions
+the action space can express, is still unasked, because no human corpus exists yet.
+
+**The replay desync is closed, and it was three bugs, not one** (§4, "The replay desync"):
+an engine call the recorder did not wrap (`overrunPileIn` — one unrecorded 3" move was the
+whole 1.3%), the same omission again at 0.1" scale (`pileIn` re-run mid-phase, caught only by
+the final-state fingerprint, which is the check the desync count cannot do), and a flag every
+driver wrote but the engine read (`u.shot`, which made six shot targets wrongly Hidden on
+replay — that one was six of the 16 "unexpected unmatched", so the old hypothesis that all 16
+were desync-downstream was right that none was an action-space gap and wrong about the
+mechanism).
+
+**The next step needs a person, not a commit: play some games.** Everything the pipeline
+needs is built and proven, and a transcript now records who drove each seat, so a human
+game and a synthetic one can no longer be confused for one another in the same directory
+(§5). Until a real corpus exists the headline number is the AI replaying itself, and the
+0.00" projection error that looks like a triumph is exact by construction — the AI only
+moves to positions its own candidate generator proposed. The first human game is the first
+honest reading of it. After that: behavioural cloning proper, then **terrain height** —
+still the largest genuinely open engine item (22.05's second clause, 03.04's vertical
+component) — and after that per-model placement, since formations chose a unit's shape and
+not where each model stands.
+
+**Addendum, 2026-09-04 — the sequence above is unchanged, but a month of rules work sits
+between it and the code.** Item 13 is still next and still needs a person. What happened in the
+meantime, in one place, because §1 and §6 above predate it:
+
+- **All 20 terrain layout cards are transcribed, audited and playable** (§4b). That closed the
+  only item this document ever carried as "in flight".
+- **Detachment rules DO something** (`6850d31`), where before they were only a points line.
+- **The movement audit** (`3e330fa`, 2026-09-01) found four rules the engine had permissive —
+  FLY as a free pass through dense terrain for 271 datasheets, a fall back with no Desperate
+  Escape, all 32 AIRCRAFT playing as tanks, and 24.35 SUPER-HEAVY WALKER.
+- **Transports (18.01-18.05) landed** (`1ceb65b`) and had never been on the ledger at all;
+  `embark` appeared zero times in the engine while 32 of 80 cached tournament lists field one.
+- **The 1-3 September sweep** closed four *unreachable* rules — implemented, tested, and callable
+  by no driver. That is now the commonest defect shape here, and the README carries the table.
+  Check `js/ai.js`, `js/ui.js` **and `js/env.js`** for a caller before ticking an item off.
+- **The extractor was eating the Rules Appendix** (`a640291`): pages 86-88 carry no section
+  numbers, so all of it was appended to 24.32 SCOUT MOVE, whose body ran to 10,165 characters.
+  It now extracts as A.01-A.15 and **129 sections became 144**. Three earlier sweeps had searched
+  that text by heading and found nothing.
+- **BS-characteristic and hit-roll modifiers are two categories** (24.29 [PSYCHIC] names them
+  separately) and were being summed into one bucket and clamped once, so two penalties in
+  different categories cancelled to one. Split as of `86006c0`.
+- **The ±1 cap turned out to be sourced, later the same day.** It was recorded as *unsourced but
+  plausible* because nine phrasings across all 144 sections and the whole 88-page PDF found it
+  nowhere — a correct search with a wrong conclusion, because the rule **cannot** be in the corpus:
+  the glossary entry is one of the ones page 86 leaves "CONTINUED IN THE APP". It reads *"Hit rolls
+  and wound rolls can never be modified by more than -1 or +1."* The assumed value was right;
+  `Game.MOD_CAP` now holds it with the citation. Two things followed: the sentence names **wound**
+  rolls, which the engine clamped nowhere, and it caps **rolls, not the characteristic** — so the
+  clamp on the BS bucket is unsourced, though today it provably cannot bind. See the ledger.
+
+**The engine has roughly doubled since 2026-08-09** (2,298 → 4,694 lines) and no remaining gap
+is permissive — every one left is STRICT.
+
+---
+
+## Addendum, 2026-09-09 — height is done, and the conformance ledger is empty
+
+**Terrain height was the last large open engine item and it is closed.** A feature has a wall
+(5" dense, 2" light) and each *group* of dense walls carries a **firing deck** at 3" — 13.11's
+first floor and 22.05's plunging-fire threshold being the same number. 13.06 climbing is charged
+against the move **in both directions**, INFANTRY/BEASTS/SWARM only, free in the skies (21.03).
+03.04 engagement and A.13 objectives read their 5" vertical terms, and **22.05's main clause
+works for the first time** — only the TOWERING half had ever been implementable, because the
+other needs a 3" section and nothing had a height.
+
+**Three things about how it went, which matter more than the feature.**
+
+1. **The deck shape took five attempts and the first four failed the same way** — all took the
+   shape from the FOOTPRINT (its outline, its convex hull, the largest triangle on that hull,
+   that triangle bowed) and assumed one deck per plate. The answer is that the walls carry the
+   storey and state its shape: hull of a wall *group*, closed by a straight line between the free
+   ends. Every wrong version was corrected by LOOKING at `preview3d.html`. The fourth was careful,
+   measured work across 133 decks on a question that had already been answered.
+2. **The three test layers each caught something the others could not.** The 42 suites caught
+   regressions; `tools/validate.js` caught the stratagem CP leak and the charge disagreement;
+   the RL mask sweep caught a bug shipped in the height merge itself — 13.06 charges vertical
+   distance DOWN as well as up, so a unit on a deck pays 3" to get off, and every move generator
+   was still offering the full horizontal distance. Neither `heightrun` nor `uirun` saw it
+   because nothing in those fixtures was standing on a deck when it moved.
+3. **Reachability is still the commonest defect shape here.** The climb was wired into `ui.js`
+   first and `ai.js`/`env.js` not at all — the same half-wired shape that left five stratagems
+   listed, clickable and impossible for months. Grep all three before ticking anything off.
+
+**What height did NOT close.** `z` is carried on the UNIT, so every model in a unit stands at
+the same height. That makes 03.03 coherency's 5" vertical term a clause that cannot fail — it is
+documented at `coherencyOf` rather than implemented as a no-op — and it is why 06.01 true line of
+sight is out of reach: sight is drawn from any part of a model to any part of another, and no
+datasheet publishes a model height (0 of 1,532). Both wait on **per-model placement**, which is
+now the largest genuinely open item.
+
+**And one finding with nothing to do with height: the terrain layouts are stale.** All 20 cards
+were revised by GW after the 2026-08-03 capture. Both card sets are on disk and labelled, every
+transcription cites the archive it was measured from, and `layouts/PROVENANCE.md` records that
+the archive **cannot be re-obtained**. Only terrain moved — all 36 primary and all 36 secondary
+cards are byte-identical — so scoring still describes the current game, but any balance number
+computed on these boards describes the August terrain pass.
+
+---
+
+## Addendum, 2026-09-10 — the headless engine was playing a different game
+
+**Item 13 is done, and doing it found the biggest reachability defect in the project.**
+
+Two human hotseat games had been played and saved (2026-08-10 and 2026-09-04) — the corpus this
+document has been waiting on since 6 August. `node tools/build_demos.js --report` on them came
+back with **six desyncs**, all in one recording, and the first was a Chaos Rhino refused a
+first-round move with *"dense terrain is in the way"*. The recorder does not write down refused
+calls, so that move was legal when it was made and illegal when it was replayed, on the same
+engine, from the same seed.
+
+**The replay was on the wrong board.** `index.html` loads thirteen files. Every node-side tool
+built its own vm context out of **three or four** of them, and `js/layouts.js` — the file that
+turns `data/missions/layouts.json`, the twenty transcribed cards, into `TERRAIN_LAYOUTS`
+entries — was in nobody's list except `tests/layoutrun.js`. So outside the browser the cards did
+not exist, and `new Game({layoutId})` read
+
+```js
+this.layout = TERRAIN_LAYOUTS.find(l => l.id === cfg.layoutId) || TERRAIN_LAYOUTS[0];
+```
+
+A game played on `card-take-and-hold-vs-purge-the-foe-3` replayed on `l1` **and said nothing**.
+The Rhino drove down an open lane and replayed into a wall; the next three refusals were that one
+error compounding, exactly the shape of the August 2026 desync.
+
+**It was not only the layouts.** `js/engine.js` reads three globals by name — `MISSION_ACTIONS`
+(M8 objective actions), `PRIMARY` (per-player primaries, C8) and `SECONDARY` — each behind a
+`typeof X !== 'undefined'` guard. None of them was ever in a node context either. So the whole
+headless side of this project — `simulate.js`, `rank_lists.js`, `archetype.js`, the RL
+`env_server.js` and the replay pipeline — has been playing a **reduced game on invented terrain**,
+with no objective actions and no per-player primaries. It never failed; it just was not the game.
+
+**What that costs.** Every batch number in this document was measured that way, the 546-game
+Bradley-Terry ranking of §3F included. §4b's warning that the boards describe the August terrain
+pass is understated: they were not the cards at all. The ranking needs re-running before it is
+quoted again. `tools/{simulate,rank_lists,archetype,record_selfplay}.js` now take
+`--boards published|builtin|all` and default to the twenty cards; `--boards builtin` reproduces
+the old numbers.
+
+**The fixes.**
+
+- `tools/engine_ctx.js` builds one context with the cards installed and the three globals
+  injected. Every node tool goes through it. Nothing outside the browser should build its own.
+- `new Game()` **throws** on a `missionId`, `deployId` or `layoutId` it does not know. Omitting
+  one still defaults, which was the only case the `|| [0]` was ever right for.
+- `js/record.js` wraps `rollAdvance`. 09.06 is rolled from a separate button in the UI so the
+  player can see the range before choosing where to go, and `tryMove` then reuses the stored
+  roll — so the D6 was drawn between two recorded decisions and never written down. The replay
+  rolled its own from a stream position the recorder had already passed, and a Wulfen pack was
+  refused *"too far — 12.8" of 10""* for a move it plainly made. `js/ai.js` never hit this,
+  because it lets `tryMove` do the rolling: **a gap that only the human path could reach.**
+- The transcripts that predate that wrapper are still recoverable, and provably: rewind to the
+  position the previous decision left, roll, and the stream must land exactly where this decision
+  recorded it. Ten rolls were recovered that way and each verified. Nothing is invented.
+- `js/record.js` writes the whole objective-action target, not just its id — `MISSION_ACTIONS.start`
+  matches on `kind` too.
+- `tests/ctxrun.js`, 14 assertions. **42 suites, all passing.**
+
+**Desync is 0 of 1,535 across all six recordings, the two human games included.**
+
+### And the measurement item 13 was named for
+
+On the human game alone — 106 decisions, 53 of them moves:
+
+```
+move projection error (how far the nearest candidate was from where you went):
+  mean 1.19"   median 0.85"   p90 2.69"   max 4.29"
+```
+
+Small, on the 1.5" threshold this document set in advance — so **the discrete action space can
+express how a person moves**, and behavioural cloning is not handicapped by construction. That is
+the first honest reading of the number: on self-play it is 0.00" by construction, because the AI
+only ever moves to a position its own candidate generator proposed. Note the shape of it — the
+median is 0.85" and the max 4.29", so a person is *usually* near a candidate and *never* far from
+one. Five human moves (of 53) matched no candidate at all and are counted unmatched, not
+projected; that is the number to watch if the cloned policy underperforms.
+
+### Does the tape still describe the game that was played?
+
+The recording is 4 September and terrain height merged on the 9th, so the replay above runs a
+2026-09-04 game against rules it never had. Worth checking rather than assuming, and it checks
+clean: `data/missions/layouts.json` and `js/data.js` are **byte-identical** since that day — only
+`js/engine.js` moved (+384 lines) — and replaying the transcript on `e6475a3`, the commit that was
+HEAD four minutes before the battle started, produces a **byte-identical final state**: desync 0
+both ways, the same 10 advance rolls recovered, VP [22, 15], 25 units alive, every position equal
+to four decimals. The height merge is behaviour-preserving for this tape, which is what one would
+expect of it: nothing in the game ever climbed, `opts.climb` did not exist to be passed, so `z` is
+0 throughout and every vertical term is a clause that cannot fire.
+
+**What that does not say.** The corpus is still pre-height *play*. The player never had the option
+to climb a ruin, so the demonstrations contain no climb — and behavioural cloning learns from what
+was demonstrated. A game recorded today can climb and the action space now offers it. That is an
+argument for recording a few more games, not for distrusting these.
+
+**And a trap, paid for once.** `data/` is gitignored, so a `git worktree` at an old commit has no
+`layouts.json` — and the old engine's `|| TERRAIN_LAYOUTS[0]` quietly put the comparison back on
+`l1`, producing a confident wrong answer that the height merge had changed the rule. It had not.
+The same silent fallback, one layer down, inside the experiment testing the silent fallback. Copy
+`data/missions/` into any worktree used for an engine comparison.
+
+### The balance numbers, re-run on the real boards
+
+Done the same day. Same code, same seed, same 13 lists, same 78 pairings x 6 games — **only the
+boards differ**, which is what `--boards` exists to make possible:
+
+| | melee win rate | 95% CI | cross vs within | verdict |
+|---|---|---|---|---|
+| **20 published cards** | 139/238 = **58.4%** | [52.1, 64.7] | 57.2% > 55.4% | interval **excludes** 50% |
+| 8 invented layouts (control) | 131/236 = 55.5% | [49.2, 61.8] | 55.4% >= 53.8% | interval includes 50% |
+| §3F, 2026-08-06, for reference | 54.7% | [48.9, 60.4] | within > cross | interval includes 50% |
+
+**Two things fall out of that, and the second matters more than the first.**
+
+The August number was measured on the invented eight without knowing it, and today's control on
+those same eight is **55.5% against August's 54.7%** — the same figure inside noise. So a month of
+rules work (transports, AIRCRAFT, the movement audit, detachment rules, height, the modifier
+split) **did not move the archetype split at all**, and neither did switching M8 objective actions
+and per-player primaries on, which had been silently absent headless the whole time. That is a
+useful negative: §3F's conclusion survives its own foundations being replaced.
+
+What did move it is **the terrain**. The published cards are denser than the inventions, and
+denser terrain helps the side that has to close: +2.9 points of melee win rate, and the
+cross-archetype lopsidedness goes from *below* the within-archetype control to *above* it, which
+is the direction an actual archetype effect points. **The board is a balance factor, and it was
+being set by files nobody outside the browser could load.**
+
+**Do not over-read it.** The two intervals overlap almost entirely; the 2.9-point difference
+between the runs is not itself significant, and the published run's lower bound is 52.1%, which
+is not far from 50 over 238 cross-archetype games. The honest statement is that the archetype
+question is **open again** — it was settled as "no effect" on boards that turn out not to be the
+game — and that settling it properly needs more games, not a bolder reading of these. §3G still
+stands too: the ranking is internally consistent and **not validated against reality**.
+
+The Bradley-Terry ordering is the robust part. Both runs put Chaos Daemons first, Chaos Space
+Marines second and Adeptus Mechanicus third, and both put Astra Militarum and Aeldari last. The
+*magnitudes* are not robust: the strength spread between best and worst list is ~92x on the cards
+and ~30x on the inventions, against the ~138x §3F recorded. Read the order, not the ratio.
+
+Two notes for whoever re-runs it. The sample is now **13 lists, not 14** — one no longer builds
+from the cached corpus — so it is 468 games rather than 546. And `--workers` was not doing
+anything: it spawned N children with `execFileSync` **in a loop**, so they ran strictly one after
+another, and `--workers 6` cost exactly what `--workers 1` cost while the output said "playing
+across 6 workers". Now `execFile` + `Promise.all`; the 468-game run went from ~78 minutes to ~6.
+
+**What is next is unchanged in order and changed in its first step.** Item 14, behavioural
+cloning, is now unblocked — filter `demos.jsonl` on `driver`, which is 8% human and 92% AI
+self-play.
+
+
+---
+
+## Addendum, 2026-09-11 — mission-aware play, measured and null; and what the control rescued
+
+**H1, "read the primary card", was built and it does nothing.** It is the increment `js/ai.js`
+names in its own header — *"It does not read the primary mission. It plays generic objective
+control, which is right for most of the 25 cards and wrong for the ones that ask for something
+specific. Mission-aware play is the obvious next increment."* Now measured, and the answer is no.
+
+**The mechanism, because it is reusable.** `PRIMARY.score(g, p, trigger)` is **pure** — it reads
+the board and returns VP without touching it — so the card can be *asked* what an objective is
+worth instead of the question being hand-coded 25 times. For each objective: hold it
+counterfactually, score; concede it, score again.
+
+```
+swing(o) = (my VP with o) - (my VP without o)
+         + (their VP with o) - (their VP without o)     <- the denial half
+```
+
+Cached per (player, round). It reads any card, including clauses the old constants could not
+express: under *Immovable Object* a player's **own home objective drops from 5.6 to 1.0**, because
+the card says "excluding your home objective" and the generic scorer had units standing on one for
+nothing.
+
+### The numbers
+
+`tools/duel.js` — two policies, same game, seats swapped every game, because going first is worth
+about nine points in this engine. 600 games each, real cards, published boards:
+
+| run | win rate | total VP / game | primary VP / game |
+|---|---|---|---|
+| A/A control (both seats identical) | 50.7% [46.7, 54.7] | +1.16 [-1.89, 4.20] | +0.89 [-1.29, 3.07] |
+| **mission-aware** | 51.5% [47.5, 55.5] | +0.59 [-2.54, 3.72] | +0.44 [-1.82, 2.70] |
+| **inverted — a control** | **44.6% [40.6, 48.6]** | **-4.15 [-7.08, -1.22]** | **-3.67 [-5.77, -1.57]** |
+
+Mission-aware is not separated from the baseline, and its point estimate is **below** the A/A
+control on both VP measures. That is the fifth hypothesis in this project to be built, measured
+and found to move nothing — after core abilities, reserves and Deep Strike, screening, and
+archetype itself.
+
+**The inverted control is what makes the null worth anything.** Set the policy to want the ground
+the card pays *least* for and it loses 5.5 points of win rate and 3.7 primary VP a game, with every
+interval excluding zero. So objective valuation **does** decide these games; the channel is real
+and measurable. The null therefore does not say "what the AI wants does not matter". It says **the
+generic scorer was already close to the card's answer**, and the whole distance between it and
+deliberately-wrong is about 5.5 points, with the generic scorer sitting at the good end of it.
+
+**That bounds the headroom, which is the useful output.** A *better* objective valuation has at
+most a point or two left in it. The AI's remaining gaps are the ones to spend on — no lookahead, no
+cross-unit target priority, no stratagems and no CP economy — and none of them is about wanting the
+right ground. **Two nulls and a positive control are worth more than a win, because they say where
+not to look.**
+
+### Kept anyway, and default off
+
+`AI.CFG.missionAware` is `false | true | 'invert'`, per seat, defaulting to false — so every suite
+and every recorded number is unchanged, and the experiment stays runnable. `tools/duel.js --heur
+off` is the A/A control and must come back at 50%; run it before believing anything the duel says.
+
+### What was NOT null: batch games were scoring the wrong mission
+
+Separately from the AI, and a correctness fix rather than a heuristic. `js/ui.js` deals each player
+their own primary from the two Force Dispositions (C8) and passes it as `cfg.primary`. **No node
+tool ever did**, so every batch game ran `primary: [null, null]` and scored the single shared
+mission instead of the cards the two armies were dealt — the same shape of defect as the layouts,
+found the same way, one layer along.
+
+The disposition comes from the roster text (63% of the corpus), else the first detachment looked up
+in `data/mfm.json`, where each carries its `objective` (89.5%), else that lookup with the army's own
+faction name stripped off the front, because exports write "Blood Angels Liberator Assault Group"
+for the MFM's "Liberator Assault Group" (**94.4%**). Every step is an exact match after
+normalisation — no prefix or substring matching, which `js/bases.js` records the cost of. The
+remaining 5.6% get no card and fall back to the shared mission, exactly as the app does.
+
+`tools/rank_lists.js` takes `--primaries card|shared` and prints which it used, alongside
+`--boards`. Same discipline: a run that changes what it measures has to say so.
+
+**And it moved the balance number further than the boards did.** Same 13 lists, same seeds, same
+pairings; only what is being played on and scored changed:
+
+| what the run was measuring | melee win rate | 95% CI | cross vs within | verdict |
+|---|---|---|---|---|
+| invented boards + shared mission — *what §3F measured* | 55.5% | [49.2, 61.8] | 55.4% >= 53.8% | includes 50% |
+| published cards + shared mission | 58.4% | [52.1, 64.7] | 57.2% > 55.4% | excludes 50%, barely |
+| **published cards + real primaries** | **64.4%** | **[58.3, 70.5]** | **58.8% > 51.8%** | **excludes 50% clearly** |
+
+Every correctness fix moved melee **up**, and the mechanism is coherent rather than coincidental:
+the real cards pay for objectives *taken*, contested and denied — "for each objective you control
+that you did not control at the start of the turn" — while the generic shared mission pays for
+standing still on what you already hold, which is a gunline's game. Note that the AI was **not**
+playing to the cards in any of these runs (`missionAware` defaults off); only the scoring changed.
+Melee gains from the real missions without either side knowing they are being played.
+
+**So §3F's "there is no archetype effect" was an artifact of measuring a reduced game** — wrong
+terrain and the wrong mission. Read with care all the same: the three runs are the same experiment
+at three settings rather than three independent samples, so the intervals are each run's own and
+not the difference's, and the melee/shooting label is still one crude tag per faction. §3G stands
+untouched: the ranking is internally consistent and has never been validated against reality. The
+ranking also churns more than the headline — Black Templars 9th to 4th, Dark Angels 5th to 11th.
+
+### Two tool bugs found on the way
+
+- **`--workers` was not parallel.** `execFileSync` in a loop, so N children ran strictly one after
+  another while the output said "playing across N workers". A 468-game run: ~78 minutes to ~6.
+- **`--boards` did not reach the workers**, and `rank_lists`' arg parser coerced it with `+`, so
+  `--boards builtin` silently became `NaN` and fell back to the default. The option that exists to
+  stop a silent substitution had one of its own.
+
+`tools/lists.js` now holds the corpus loader, so `duel.js` and `rank_lists.js` build armies through
+one implementation rather than two.
+
+
+---
+
+## Addendum, 2026-09-11 (later) — H2 and H5: the leak was the resource, not the choice
+
+Three heuristics built, all measured the same way on `tools/duel.js` — two policies in one game,
+seats swapped every game, 600 games each, real cards on the published boards:
+
+| | win rate | total VP / game | primary VP / game |
+|---|---|---|---|
+| A/A control (both seats identical) | 50.7% [46.7, 54.7] | +1.16 [-1.89, 4.20] | +0.89 [-1.29, 3.07] |
+| H1 mission-aware | 51.5% [47.5, 55.5] | +0.59 [-2.54, 3.72] | +0.44 [-1.82, 2.70] |
+| H2 focus fire | 48.8% [44.8, 52.8] | +0.51 [-2.53, 3.55] | +0.37 [-1.79, 2.54] |
+| **H5 stratagems** | **54.6% [50.6, 58.6]** | **+4.69 [1.66, 7.72]** | **+3.19 [1.00, 5.38]** |
+
+**The pattern is the finding.** H1 and H2 refine *choices the AI was already making* — which
+objective to want, which target to shoot. Both are null. H5 adds *actions it was never taking at
+all*, and it is the only one that wins, on all three measures with every interval clear of its
+null. The AI was ending games on a full CP bank, and CP scores nothing: **unspent CP fell from
+about 8 per seat per game to 1.2.** The biggest leak in a greedy policy was not a bad decision, it
+was a resource it never touched.
+
+H2's book-keeping is one number per target — the *marginal* fraction of a target a volley kills,
+given what earlier volleys this phase already committed to it — which both stops overkill and
+concentrates fire to finish a unit off. It is the obvious fix to a documented gap and it is worth
+nothing measurable. The honest reading of all three nulls is bounded rather than absolute: this
+duel resolves about four points of win rate and three VP a game, so what has been shown is that
+neither H1 nor H2 is worth more than that.
+
+**H5 defaults ON; H1 and H2 default off.** A heuristic that cannot be shown to help is not a
+default. Note that this moves the baseline: every batch number taken before today was measured
+against an opponent that spent no CP.
+
+Five of the ten stratagems are wired — Explosives, Crushing Impact, Epic Challenge, Fire Overwatch,
+Heroic Intervention — and the other five are left for reasons rather than for effort: Command
+Re-roll needs a hook at the moment of a roll, Insane Bravery has to fire before a battle-shock roll
+in a phase this policy does not act in, Rapid Ingress overlaps `chooseReserves`, and Smokescreen
+and Counteroffensive are both "is this unit about to die" judgements that a policy with no
+lookahead would only be guessing at. See `js/ai.js`.
+
+### Two things the default flip broke, both usefully
+
+- **The recorder dropped the stratagem's `ctx`.** 15.01 selects targets before paying, and `ctx`
+  is where the target line lives — `{unit}` or `{unit, target}`. `js/record.js` stored only the id
+  and the player, so a tape replayed as *"select a unit first"*: **10 desyncs on a fresh
+  recording.** It had been wrong since the recorder was written and could not be seen, because no
+  driver had ever used a stratagem. The same shape as the five that sat listed, clickable and
+  impossible for months, and the same shape as the objective-action target found yesterday. Fixed
+  in `js/record.js`, `tools/build_demos.js` and `tests/recrun.js`.
+- **`tests/airun.js` seat symmetry failed at 27% against a 25% threshold.** Measured over 96 games
+  the skew is **20.4% with stratagems and 14.4% without** — under the threshold either way, so the
+  failure was variance in a 24-game sample. But the increase is real and worth recording:
+  **stratagems amplify the first-turn advantage**, first-turn win rate 61% to 64% over those same
+  96 games, because more resource to spend compounds a tempo lead. The fix was raising N to 72, not
+  relaxing the tolerance. `tests/recrun.js` needed a new fixture seed for the second time, and for
+  a second distinct reason — 3000 stopped producing an overrun once CP was being spent, so 3025
+  (four overruns, sixteen stratagems) now exercises the ctx path too.
+
+### The balance number survives a stronger opponent
+
+| | melee win rate | 95% CI |
+|---|---|---|
+| published cards + real primaries, AI spending no CP | 64.4% | [58.3, 70.5] |
+| **the same, against the stratagem-spending AI** | **61.5%** | **[55.3, 67.7]** |
+
+The intervals overlap almost entirely, so the difference is not significant — and that is the
+useful part. The standing worry about every number in this document is that it measures the AI's
+blind spots rather than the lists. Making the AI measurably better (+4.6 points head to head) moved
+the melee figure by about three points and did not touch the conclusion. **The melee effect is not
+an artifact of a weak opponent.** §3G still stands: the ranking has never been validated against
+reality.
+
+
+---
+
+## Addendum, 2026-09-18 — the archetype interval was the wrong interval, and the repo was made publishable
+
+Two things, and the first one undoes a headline for the third time.
+
+### The interval assumed 468 independent observations where there were 13
+
+`tools/rank_lists.js` reported the cross-archetype split as a Wald interval **on games**. The
+treatment is not assigned per game. **Archetype is one tag per LIST**, assigned once, and every
+game a list plays carries that list's strength with it — and this tool's whole point is that the
+strength spread between lists is enormous. With 5 melee and 8 shooting lists, games within a list
+are strongly correlated and the effective sample size is near the list count, not the game count.
+So the interval quoted a precision the design never supplied, and every "excludes 50%" verdict
+this document has printed — 58.4%, 64.4%, 61.5% — was overconfident by construction.
+
+That is the same error §3G is famous for in this repo, one level up. §3G's mistake was reading
+"the interval includes 50%" as "there is no effect". This one is reading "the interval excludes
+50%" as "there is one". Both were the interval's fault.
+
+`archetypeClusterCI` resamples **lists** with replacement, stratified by arm so the arm sizes stay
+as the design fixed them, and rebuilds the cross-archetype win rate from the pairings the
+resampled lists actually played. 2000 resamples. Re-run on the default settings, seed 1:
+
+```
+node tools/rank_lists.js --lists 14 --games 6 --workers 10 --anon \
+     --boards published --primaries card --dump run.json
+```
+
+| | melee win rate | 95% CI |
+|---|---|---|
+| game-level Wald — *what was quoted* | 61.5% (147/239) | [55.3, 67.7] |
+| **list-level cluster bootstrap** | 61.5% | **[39.1, 82.1]** |
+
+Six points either side becomes twenty-two and twenty-one, and it contains 50%. **No archetype
+effect is established, in either direction.** The point estimate has been above 50% in every
+setting measured and the direction is consistent, which is worth something — but with 13 lists
+the experiment cannot tell a real archetype effect from five melee lists that happen to be good.
+**Resolving it needs more LISTS, not more games per pairing.** Both intervals are printed now,
+the game-level one labelled as not a verdict.
+
+The run also reproduces the 09-11 addendum exactly: 61.5% [55.3, 67.7] is the "survives a stronger
+opponent" row, which is what the default settings now play, stratagems having gone default-on.
+
+### And the max/min ratio is a selection statistic
+
+`~138x`, `~92x`, `~30x` — and 64x in today's run. It is the largest over the smallest of 13 noisy
+estimates whose own intervals span a factor of three or more, so it grows with the sample whether
+or not the underlying spread does. The tool now prints the **SD of log-strength** (1.01 today: a
+one-SD gap is a 2.8x ratio) and the **top-3 vs bottom-3** separation (12x), both of which use
+every list. max/min is still printed, labelled as what it is.
+
+The ordering is unchanged and remains the robust part: Chaos Daemons top, Aeldari and Astra
+Militarum bottom, both archetypes at both ends, the middle churning as always.
+
+### Publication prep
+
+The repo was being readied for its first public push, so:
+
+- **`LICENSE`** — MIT for the code, with an explicit note that no third-party game content is
+  covered or redistributed. `package.json` pointed at a licence in the README that did not exist.
+- **`layouts/*.layout` is gitignored.** The 20 transcriptions are dimensioned descriptions of
+  someone else's printed cards; same rule as `data/`. They stay on this machine (the archive they
+  were measured from cannot be re-obtained) and `build_layouts.py` still reads them. A clone has
+  no published boards and falls back to the eight invented layouts, which `bootstrap.py` now says.
+- **Real tournament players' names are out of the tracked tree** — §3G's table, and the example
+  command lines in `README.md`, `tools/simulate.js` and `tools/validate.js`. `rank_lists.js
+  --anon` prints "Player 01" instead. **They remain in git history**: `docs/GLIDEPATH.md` from
+  `636b385` onward, `README.md`, `tools/simulate.js` and `tools/validate.js` from the initial
+  commit. History was deliberately not rewritten; that is the owner's call.
+- **The README was rewritten and split.** It was 1,237 lines of manual and lab notebook with a
+  headline the addenda above had already overturned. The manual is now `docs/USER_GUIDE.md`; the
+  README is a results-first document where every number names the command that produced it.
+  The Legal note, which still claimed the project "contains no official rules text, points values
+  or datasheets", was replaced with a provenance table and the correction stated in the open.
+- Stale counts fixed (41 → 42 suites), the ten scratch PNGs moved from the repo root to
+  `docs/img/`, and the "no human games have been recorded yet" line deleted — there are two.
+
+**Still open for the owner.** `missions/*.mission` are transcriptions of the primary and secondary
+mission cards and are still tracked; they are the same kind of content as `layouts/` and the app's
+scoring cannot run without them. That is a decision, not an oversight. And the charge "no room"
+31% → 6% figure, quoted in the simplifications list, has no run recorded anywhere; it is now
+marked as uncited rather than repeated as a measurement.

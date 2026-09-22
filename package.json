@@ -1,0 +1,16 @@
+{
+  "name": "grimdark-tabletop",
+  "version": "1.0.0",
+  "description": "A browser-based, hotseat battle simulator on a 40K-style core rules framework, with a headless engine, an AI opponent and a reinforcement-learning environment.",
+  "license": "MIT",
+  "private": true,
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "test": "node tools/run_tests.js",
+    "test:fast": "node tools/run_tests.js --skip simtest,cx_soak,airun",
+    "nightly": "node tools/nightly.js",
+    "serve": "python serve.py",
+    "bootstrap": "python tools/bootstrap.py"
+  },
+  "dependencies": {}
+}

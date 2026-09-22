@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grimdark Tabletop — 40K-style Battle Simulator</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- ============================== MENU ============================== -->
+<section id="screen-menu" class="screen active">
+  <div class="menu-wrap">
+    <h1 class="title">GRIMDARK<span>TABLETOP</span></h1>
+    <p class="subtitle">An unofficial, fan-made battle simulator using an 11th-edition-style core rules framework.
+      Import your New Recruit lists, or build armies from the editable built-in profiles.</p>
+    <div class="menu-buttons">
+      <button class="btn big" data-goto="builder">Army Builder</button>
+      <button class="btn big" data-goto="setup">New Battle</button>
+      <button class="btn big" data-goto="compendium">Compendium</button>
+      <button class="btn big" id="btn-resume">Resume Battle</button>
+      <button class="btn big ghost" data-goto="rules">Rules Reference</button>
+    </div>
+    <p class="disclaimer">Warhammer 40,000 is © Games Workshop. The engine and the built-in profiles are original
+      work; any official data comes from lists you import and from points you fetch locally.</p>
+  </div>
+</section>
+
+<!-- ============================== BUILDER ============================== -->
+<section id="screen-builder" class="screen">
+  <header class="topbar">
+    <button class="btn sm" data-goto="menu">&larr; Menu</button>
+    <h2>Army Builder</h2>
+    <button class="btn sm" data-goto="compendium">Compendium &rarr;</button>
+    <div class="spacer"></div>
+    <label class="inline">Slot
+      <select id="builder-slot">
+        <option value="0">Player 1</option>
+        <option value="1">Player 2</option>
+      </select>
+    </label>
+    <label class="inline">Limit
+      <select id="builder-limit">
+        <option value="500">Combat Patrol — 500</option>
+        <option value="1000">Incursion — 1000</option>
+        <option value="2000" selected>Strike Force — 2000</option>
+        <option value="3000">Onslaught — 3000</option>
+      </select>
+    </label>
+    <button class="btn sm" id="btn-premade" title="Load a real undefeated tournament list — straight to a battle">Pre-made top lists</button>
+    <button class="btn sm" id="btn-export-army">Export</button>
+    <button class="btn sm" id="btn-import-army">Import</button>
+    <button class="btn sm nr" id="btn-import-nr">Import from New Recruit</button>
+    <span id="mfm-badge" class="mfm-badge" title="Munitorum Field Manual points data"></span>
+  </header>
+
+  <div class="builder-grid">
+    <aside class="panel">
+      <div class="army-pick">
+        <label class="stack">Faction
+          <select id="army-faction"></select>
+        </label>
+        <div class="dp-head">
+          <span class="lbl">Detachments</span>
+          <span class="dp-bar"><b id="dp-used">0</b> / <span id="dp-cap">3</span> DP</span>
+          <select id="dp-budget" class="dp-sel" title="Detachment Points available to this army">
+            <option value="1">1 DP</option><option value="2">2 DP</option>
+            <option value="3">3 DP</option><option value="4">4 DP</option>
+            <option value="6">6 DP</option>
+          </select>
+        </div>
+        <div id="detachment-list" class="det-list"></div>
+        <label class="stack">Force Disposition
+          <select id="army-disposition"></select>
+        </label>
+        <label class="stack">Secondaries
+          <select id="army-secmode">
+            <option value="tactical">Tactical — draw, score, redraw</option>
+            <option value="fixed">Fixed — name two up front</option>
+          </select>
+        </label>
+        <div id="secfixed-box" class="sec-fixed"></div>
+        <div id="detach-note" class="hint"></div>
+      </div>
+      <h3>Categories</h3>
+      <div id="role-list" class="faction-list"></div>
+      <h3>Units <span class="hint" id="unit-count"></span></h3>
+      <input id="unit-search" class="search" placeholder="Filter units…">
+      <div id="unit-catalog" class="catalog"></div>
+      <div id="faction-list" class="faction-list" hidden></div>
+    </aside>
+
+    <main class="panel">
+      <div class="roster-head">
+        <input id="army-name" class="army-name" placeholder="Army name">
+        <div class="pts-bar">
+          <span id="pts-used">0</span> / <span id="pts-limit">2000</span> pts
+          <div class="pts-track"><div id="pts-fill" class="pts-fill"></div></div>
+        </div>
+      </div>
+      <div id="roster-list" class="roster"></div>
+      <div class="roster-foot">
+        <button class="btn" id="btn-clear-army">Clear Army</button>
+        <button class="btn" id="btn-save-army">Save Army</button>
+        <button class="btn primary" id="btn-army-to-battle">Take to Battle &rarr;</button>
+      </div>
+    </main>
+
+    <aside class="panel" id="datasheet-panel">
+      <h3>Datasheet</h3>
+      <div id="datasheet" class="datasheet muted">Select a unit to view or edit its profile.</div>
+    </aside>
+  </div>
+</section>
+
+<!-- ============================== SETUP ============================== -->
+<section id="screen-setup" class="screen">
+  <header class="topbar">
+    <button class="btn sm" data-goto="menu">&larr; Menu</button>
+    <h2>Battle Setup</h2>
+    <div class="spacer"></div>
+    <label class="inline sm rec-arm" title="A recorded battle is written to data/recordings/ as a
+      replayable transcript. It has to be decided now: a transcript is a seed plus every decision
+      from the first, so a battle already under way cannot be recorded retrospectively.">
+      <input type="checkbox" id="tog-record" checked> Record this battle</label>
+    <button class="btn primary" id="btn-start-battle">Deploy Armies &rarr;</button>
+  </header>
+
+  <div class="setup-grid">
+
+    <!-- LEFT HALF: armies across the top, the two primaries side by side under it -->
+    <div class="setup-left">
+      <div class="panel setup-armies">
+        <h3>Armies</h3>
+        <div class="army-row">
+          <div class="army-slot" data-slot="0">
+            <div class="slot-label">Player 1</div>
+            <div class="src-toggle" id="army-src-0">
+              <button class="btn xs" data-src="mine">My armies</button
+              ><button class="btn xs" data-src="top">Top lists</button>
+            </div>
+            <select id="army-select-0"></select>
+            <div class="slot-meta" id="army-meta-0">&mdash;</div>
+          </div>
+          <div class="army-slot" data-slot="1">
+            <div class="slot-label">Player 2</div>
+            <div class="src-toggle" id="army-src-1">
+              <button class="btn xs" data-src="mine">My armies</button
+              ><button class="btn xs" data-src="top">Top lists</button>
+            </div>
+            <select id="army-select-1"></select>
+            <div class="slot-meta" id="army-meta-1">&mdash;</div>
+          </div>
+        </div>
+        <div class="army-row army-opts">
+          <label class="stack">Battle Size
+            <select id="setup-size">
+              <option value="500">Combat Patrol &mdash; 44" &times; 30"</option>
+              <option value="1000">Incursion &mdash; 44" &times; 30"</option>
+              <option value="2000" selected>Strike Force &mdash; 60" &times; 44"</option>
+              <option value="3000">Onslaught &mdash; 60" &times; 44"</option>
+            </select>
+          </label>
+          <label class="stack">Rounds
+            <select id="setup-rounds">
+              <option value="5" selected>5 Battle Rounds</option>
+              <option value="3">3 Battle Rounds (short)</option>
+            </select>
+          </label>
+        </div>
+        <div id="disposition-box" class="disp-box"></div>
+        <div id="mission-sec" class="ap-sub"></div>
+      </div>
+
+      <div class="panel setup-missions">
+        <h3>Primary Missions</h3>
+        <div id="mission-derived" class="mission-pair"></div>
+      </div>
+    </div>
+
+    <!-- RIGHT HALF: the battlefield -->
+    <div class="panel setup-field">
+      <h3>Battlefield</h3>
+      <div id="layout-note" class="ap-sub"></div>
+      <div id="layout-list" class="pick-list"></div>
+      <div class="preview-wrap">
+        <canvas id="setup-preview" width="600" height="440"></canvas>
+      </div>
+      <div class="row">
+        <button class="btn sm" id="btn-random-layout">Randomise Battlefield</button>
+      </div>
+    </div>
+
+  </div>
+</section>
+
+<!-- ============================== BATTLE ============================== -->
+<section id="screen-battle" class="screen">
+  <header class="topbar battle-bar">
+    <button class="btn sm" data-goto="menu">&larr; Menu</button>
+    <div class="score p0"><span class="pname" id="hud-name-0">Player 1</span>
+      <span class="vp" id="hud-vp-0">0</span><span class="cp" id="hud-cp-0">0 CP</span></div>
+    <div class="round-block">
+      <div class="round" id="hud-round">Deployment</div>
+      <div class="phase" id="hud-phase">Place your units</div>
+    </div>
+    <div class="score p1"><span class="pname" id="hud-name-1">Player 2</span>
+      <span class="vp" id="hud-vp-1">0</span><span class="cp" id="hud-cp-1">0 CP</span></div>
+    <div class="spacer"></div>
+    <button class="btn sm" id="btn-undo" title="Undo last action">Undo</button>
+    <button class="btn sm rec" id="btn-record"><span class="rec-dot"></span><span class="rec-label">Rec</span></button>
+    <button class="btn sm" id="btn-record-save" hidden>Save now</button>
+    <button class="btn primary" id="btn-next-phase">Next Phase &rarr;</button>
+  </header>
+
+  <div class="battle-grid">
+    <aside class="panel side-left">
+      <div class="phase-strip" id="phase-strip"></div>
+      <h3>Units <span class="hint" id="side-owner"></span></h3>
+      <div id="unit-list" class="unit-list"></div>
+    </aside>
+
+    <main class="board-wrap">
+      <canvas id="board"></canvas>
+      <div class="board-overlay" id="board-hint"></div>
+      <div class="board-tools">
+        <button class="btn sm tool" data-tool="select" title="Select / act">Select</button>
+        <button class="btn sm tool" data-tool="measure" title="Measure distance">Measure</button>
+        <label class="inline sm"><input type="checkbox" id="tog-los" checked> LOS</label>
+        <label class="inline sm"><input type="checkbox" id="tog-ranges" checked> Ranges</label>
+        <label class="inline sm"><input type="checkbox" id="tog-grid"> Grid</label>
+      </div>
+    </main>
+
+    <aside class="panel side-right">
+      <div id="action-panel" class="action-panel"></div>
+      <h3>Battle Log</h3>
+      <div id="log" class="log"></div>
+    </aside>
+  </div>
+</section>
+
+<!-- ============================== COMPENDIUM ============================== -->
+<section id="screen-compendium" class="screen">
+  <header class="topbar">
+    <button class="btn sm" data-goto="menu">&larr; Menu</button>
+    <h2>Compendium</h2>
+    <button class="btn sm" data-goto="builder">Builder &rarr;</button>
+    <input id="cx-search" class="search cx-search" placeholder="Search every unit in every faction…" autocomplete="off">
+    <div class="spacer"></div>
+    <span id="cx-status" class="mfm-badge"></span>
+    <label class="inline">Slot
+      <select id="cx-slot"><option value="0">Player 1</option><option value="1">Player 2</option></select>
+    </label>
+  </header>
+  <div class="cx-grid">
+    <aside class="panel">
+      <h3>Factions <span class="hint" id="cx-faction-count"></span></h3>
+      <div id="cx-factions" class="cx-factions"></div>
+    </aside>
+    <main class="panel">
+      <h3 id="cx-list-head">Units</h3>
+      <div id="cx-list" class="cx-list"></div>
+    </main>
+    <aside class="panel">
+      <div id="cx-sheet" class="datasheet muted">Pick a faction, or search for any unit.</div>
+    </aside>
+  </div>
+</section>
+
+<!-- ============================== RULES ============================== -->
+<section id="screen-rules" class="screen">
+  <header class="topbar">
+    <button class="btn sm" data-goto="menu">&larr; Menu</button>
+    <h2>Rules Reference</h2>
+  </header>
+  <div class="rules-body" id="rules-body"></div>
+</section>
+
+<!-- ============================== DICE TRAY ============================== -->
+<div id="dice-tray" class="dice-tray hidden">
+  <div class="dice-head"><span id="dice-title">Rolling…</span><button class="btn xs" id="dice-close">×</button></div>
+  <div id="dice-body" class="dice-body"></div>
+</div>
+
+<div id="modal" class="modal hidden">
+  <div class="modal-card">
+    <div class="modal-head"><span id="modal-title"></span><button class="btn xs" id="modal-close">×</button></div>
+    <div class="modal-body" id="modal-body"></div>
+    <div class="modal-foot" id="modal-foot"></div>
+  </div>
+</div>
+
+<script src="js/data.js"></script>
+<script src="js/layouts.js"></script>
+<script src="js/bases.js"></script>
+<script src="js/mfm.js"></script>
+<script src="js/actions.js"></script>
+<script src="js/primaries.js"></script>
+<script src="js/secondaries.js"></script>
+<script src="js/roster.js"></script>
+<script src="js/compendium.js"></script>
+<script src="js/newrecruit.js"></script>
+<script src="js/engine.js"></script>
+<script src="js/ai.js"></script>
+<script src="js/env.js"></script>
+<script src="js/record.js"></script>
+<script src="js/render.js"></script>
+<script src="js/ui.js"></script>
+</body>
+</html>

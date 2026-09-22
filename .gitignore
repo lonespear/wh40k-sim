@@ -1,0 +1,38 @@
+# Local working cache of Munitorum Field Manual points (regenerate with
+# `python tools/update_mfm.py`). Kept out of the repo so the app source
+# stays free of bulk Games Workshop data.
+data/mfm.json
+__pycache__/
+data/rules_core.json
+data/*.json
+data/missions/
+data/compendium/
+data/.catalogue-cache/
+# Tournament lists scraped from listhammer.info — third-party content,
+# regenerate with `python tools/fetch_meta_lists.py`.
+data/meta/
+# Games Workshop source PDFs — the core rules, the universal rules updates and the
+# faction packs (~209 MB). Local reference material, never committed: they are what
+# `tools/extract_rules.py` reads, not something the app ships.
+data/pdf/
+# Segmentation overlays from `python tools/trace_layout.py --overlay`. Working
+# images for checking a transcription by eye; regenerate whenever needed.
+trace_*.png
+
+# Recorded human games and the dataset derived from them.
+data/recordings/
+data/demos.jsonl
+
+# Hand transcriptions of the published terrain cards (20 `.layout` files, one
+# per card). They are dimensioned descriptions of Games Workshop's printed
+# boards, so they are derived third-party content and are not redistributed
+# here, the same posture as data/. They stay on the machine that made them:
+# `tools/build_layouts.py` still reads them locally, and without them the app
+# falls back to the eight invented built-in layouts in js/data.js.
+layouts/*.layout
+
+# Hand transcriptions of the published mission cards (one `.mission` file per card).
+# Like layouts/*.layout, they are derived from Games Workshop's printed cards, so
+# they stay local. `tools/build_missions.py` reads them to build data/missions/.
+missions/primary/*.mission
+missions/secondary/*.mission

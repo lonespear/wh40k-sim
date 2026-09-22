@@ -1,0 +1,1200 @@
+/* =====================================================================
+   ai.js — an opponent that plays to the mission
+   ---------------------------------------------------------------------
+   Everything upstream of this file is scaffolding for one question: is my
+   list any good? `tools/simulate.js` could already play real tournament
+   lists head to head, but both sides acted at random, so the win rates
+   were noise. This is the piece that turns them into a measurement.
+
+   It is a GREEDY heuristic, not a search. Each phase it scores the options
+   in front of it and takes the best one, with no lookahead and no model of
+   what the opponent will do next. That is deliberate: the engine already
+   exposes a clean action API (tryMove / validTargets / resolveAttacks /
+   rollCharge / commitCharge / canFightNow), so a greedy scorer is cheap to
+   write, cheap to run in a 200-game batch, and — the part that matters —
+   beats random play by a margin large enough to be obviously not noise.
+   A search can replace the policy later without touching the interface.
+
+   The valuation is the one the glidepath proposed:
+
+       value = objective control + expected damage dealt - expected damage taken
+
+   WHAT IT DOES NOT DO
+   -------------------
+   * No lookahead. It will happily walk into a countercharge.
+   * No target priority across units. Each unit picks its own best target,
+     so two units may overkill one thing while ignoring another. The
+     overkill CAP below softens this but does not solve it.
+   * No stratagems, no CP economy.
+   * It does not read the primary mission. It plays generic objective
+     control, which is right for most of the 25 cards and wrong for the
+     ones that ask for something specific (kill in a zone, hold your
+     opponent's home). Mission-aware play is the obvious next increment.
+   * Damage estimates ignore cover and most conditional abilities. They are
+     good enough to rank targets, which is all they are used for.
+   ===================================================================== */
+
+const AI = (() => {
+
+  /* Randomness here draws from g.rand, never Math.random. The AI's own sampling
+     -- candidate positions, deployment spots, ingress points -- is part of what
+     makes a game turn out the way it does, so a seeded Game whose opponent
+     still rolled from Math.random would not replay. See the dice block in
+     js/engine.js for why the stream is per-Game rather than global. */
+
+  /* ---------------------------------------------------------------- dice */
+  /* A d6 roll of 1 always fails and a 6 always succeeds, so every
+     probability here is clamped into [1/6, 5/6] by construction. */
+  const pRoll = n => (7 - Math.max(2, Math.min(6, n))) / 6;
+  const CRIT = 1 / 6;
+
+  function avgDice(expr) {
+    // "D6+1" / "2D3" / "3" -> mean. Mirrors parseDice in engine.js.
+    const s = String(expr == null ? 1 : expr).trim().toUpperCase();
+    const m = /^(\d*)D(\d+)\s*([+-]\s*\d+)?$/.exec(s);
+    if (!m) { const v = parseFloat(s); return isNaN(v) ? 1 : v; }
+    const n = m[1] ? +m[1] : 1, sides = +m[2];
+    const flat = m[3] ? +m[3].replace(/\s+/g, '') : 0;
+    return n * (sides + 1) / 2 + flat;
+  }
+
+  const has = (w, k) => (w.kw || []).some(x => x.toUpperCase().startsWith(k.toUpperCase()));
+  function kwNum(w, name) {
+    const k = (w.kw || []).find(x => x.toUpperCase().startsWith(name.toUpperCase()));
+    if (!k) return 0;
+    const m = /(\d+)\s*$/.exec(k);
+    return m ? +m[1] : 1;
+  }
+  function woundOn(S, T) {
+    if (S >= 2 * T) return 2;
+    if (S > T) return 3;
+    if (S === T) return 4;
+    if (S * 2 <= T) return 6;
+    return 5;
+  }
+
+  /* ------------------------------------------------------- damage model */
+  /**
+   * Expected damage from one weapon, as a mean. Deliberately analytic rather
+   * than simulated: this is called for every attacker/target pair every phase
+   * and a Monte Carlo estimate would dominate the runtime of a batch.
+   *
+   * Modelled: attack count, hit/wound/save/invulnerable, AP, Torrent,
+   * Sustained Hits, Lethal Hits, Devastating Wounds, Twin-linked, Anti-X,
+   * Melta, Feel No Pain. Not modelled: cover, and anything conditional on
+   * datasheet ability text.
+   */
+  function weaponDamage(g, att, tgt, w, melee) {
+    let ac;
+    try { ac = g.attackCount(att, w, tgt); } catch (e) { return 0; }
+    if (!ac || !ac.total) return 0;
+    const attacks = ac.total;
+
+    let S = w.s;
+    if (melee && att.charged && (att.def.abilities || []).some(a => /add 1 to its Strength/i.test(a.d))) S += 1;
+
+    // hits
+    let hits, crits;
+    if (has(w, 'Torrent')) { hits = attacks; crits = 0; }
+    else {
+      const p = pRoll(w.sk);
+      crits = attacks * CRIT;
+      hits = attacks * p;
+      const sus = kwNum(w, 'Sustained Hits');
+      if (sus) hits += crits * sus;
+    }
+
+    // wounds
+    const T = (tgt.def && tgt.def.t) || 4;
+    let need = woundOn(S, T);
+    if (has(w, 'Lance') && att.charged) need -= 1;
+    let pW = pRoll(need);
+    if (has(w, 'Twin-linked')) pW = pW + (1 - pW) * pW;      // one reroll
+
+    // Anti-X raises the critical-wound threshold against a matching keyword
+    const anti = (w.kw || []).map(k => /^Anti-(.+?)\s+(\d)\+?$/i.exec(k)).find(Boolean);
+    let pCritW = CRIT;
+    if (anti && (tgt.def.kw || []).includes(anti[1].toUpperCase())) pCritW = pRoll(+anti[2]);
+
+    let normalWounds, mortalWounds = 0;
+    const lethal = has(w, 'Lethal Hits');
+    const effHits = lethal ? hits - crits : hits;
+    if (has(w, 'Devastating Wounds')) {
+      mortalWounds = effHits * pCritW;
+      normalWounds = effHits * Math.max(0, pW - pCritW) + (lethal ? crits : 0);
+    } else {
+      normalWounds = effHits * pW + (lethal ? crits : 0);
+    }
+
+    // saves — read off the group that will actually be allocated to
+    const grp = (g.currentGroup && g.currentGroup(tgt)) || null;
+    const sv = grp ? grp.sv : (tgt.def.sv || 4);
+    const inv = grp ? (grp.inv || 0) : (tgt.def.inv || 0);
+    let saveNeed = Math.min(7, Math.max(2, sv + (w.ap || 0)));
+    if (inv && inv < saveNeed) saveNeed = inv;
+    const pFail = saveNeed > 6 ? 1 : 1 - pRoll(saveNeed);
+
+    let dmg = avgDice(w.d);
+    if (has(w, 'Melta') && !melee && g.gap(att, tgt) <= (w.rng || 0) / 2) dmg += kwNum(w, 'Melta');
+    if ((tgt.def.abilities || []).some(a => /subtract 1 from the Damage/i.test(a.d))) dmg = Math.max(1, dmg - 1);
+
+    let total = (normalWounds * pFail + mortalWounds) * dmg;
+
+    const fnp = tgt.def.fnp || 0;
+    if (fnp) total *= (1 - pRoll(fnp));
+    return total;
+  }
+
+  /** Expected damage from a whole loadout. */
+  function damage(g, att, tgt, weapons, melee) {
+    let t = 0;
+    for (const w of weapons) t += weaponDamage(g, att, tgt, w, melee);
+    return t;
+  }
+
+  const remainingWounds = u => {
+    const gs = (typeof Game !== 'undefined' && Game.ensureGroups) ? Game.ensureGroups(u) : (u.groups || []);
+    return gs.reduce((s, x) => s + Math.max(0, (x.n - 1) * x.w + x.cur), 0) || (u.models * u.def.w) || 1;
+  };
+
+  /* ---------------------------------------------------------- valuation */
+  /** A generic "how dangerous is this unit" number, used to rank what to kill. */
+  function threat(g, u) {
+    if (u._aiThreat != null) return u._aiThreat;
+    const dummy = { def: { t: 5, sv: 3, inv: 0, kw: [], abilities: [], fnp: 0, w: 2, models: 5 },
+                    models: 5, groups: null, x: u.x, y: u.y, radius: 1, owner: 1 - u.owner };
+    let t = 0;
+    for (const w of (u.def.weapons || [])) {
+      // range/LoS-free estimate; only used for ranking
+      try { t += weaponDamage(g, u, dummy, w, w.type === 'M'); } catch (e) { /* ignore */ }
+    }
+    u._aiThreat = t;
+    return t;
+  }
+
+  /** What a unit is worth to destroy: what it can do, plus what it holds. */
+  function killValue(g, u) {
+    return threat(g, u) * 2 + g.unitOC(u) * 1.5 + 1;
+  }
+
+  /**
+   * How much this player wants this objective right now.
+   * Contested and enemy-held objectives are worth more than ones already
+   * safely held, which is what stops the whole army sitting on its home.
+   */
+  /* ------------------------------------------------- H1: read the card
+     The header above says this file "does not read the primary mission. It
+     plays generic objective control, which is right for most of the 25 cards
+     and wrong for the ones that ask for something specific". That was not only
+     a policy choice: js/primaries.js reached no node context until 2026-09-10,
+     so outside the browser there was no card to read.
+
+     The trick is that PRIMARY.score(g, p, trigger) is PURE -- it reads the
+     board and returns VP without touching it -- so the card can be asked what
+     an objective is worth instead of the question being hand-coded per card.
+     For each objective, hold it counterfactually, score, concede it, score
+     again, and the difference is its value THIS ROUND on THIS card:
+
+         swing(o) = (my VP with o) - (my VP without o)
+                  + (their VP with o) - (their VP without o)
+
+     The second line is the denial half, and it is why taking one off them is
+     worth more than holding one more. Cached per (player, round): the card and
+     the round decide the swing, and nothing inside a phase changes it.
+
+     It falls back to the constants below whenever there is no card, the round
+     scores nothing (deployment), or every swing is zero -- a card the clause
+     compiler cannot read must not flatten the AI's objective play to nothing. */
+  /* false | true | 'invert', per seat. 'invert' deliberately wants the ground
+     the card pays LEAST for. It is a control, not a policy: if inverted play
+     scores the same as card-aware play, then what the AI wants is not what
+     decides its games, and tuning objective valuation is the wrong place to
+     spend effort. Cheap to run and it answers a question a null result on its
+     own cannot. */
+  function missionMode(p) {
+    const m = CFG.missionAware;
+    const v = Array.isArray(m) ? m[p] : m;
+    return v === 'invert' ? 'invert' : (v ? 'on' : false);
+  }
+  function missionOn(p) { return !!missionMode(p); }
+  /* Per seat, like missionAware, so tools/duel.js can put one policy against
+     the other in the same game. Default off. */
+  function focusOn(p) {
+    const m = CFG.focusFire;
+    return Array.isArray(m) ? !!m[p] : !!m;
+  }
+  function stratOn(p) {
+    const m = CFG.stratagems;
+    return Array.isArray(m) ? !!m[p] : !!m;
+  }
+
+  /* ==================================================================
+     H5 — STRATAGEMS AND THE CP ECONOMY
+     ------------------------------------------------------------------
+     "No stratagems, no CP economy" is the third gap the header lists, and
+     the AI has been ending games on a full bank. CP scores nothing at the
+     end of a battle, so an unspent point is a wasted one: the economy
+     here is to SPEND, subject to 15.01's two limits, which the engine
+     already enforces (a stratagem once per phase, and one stratagem per
+     unit per phase). Every refusal is allowed to simply fall through.
+
+     Five of the ten are wired, the ones whose value and timing are both
+     unambiguous:
+
+       15.05 Explosives  own shooting  6 dice, ~3 mortal wounds for 1 CP
+       15.06 Crushing    own charge    free damage after a charge landed
+       15.03 Epic        own fight     [PRECISION] on a CHARACTER
+       15.09 Overwatch   foe movement  a free round of shooting
+       15.11 Heroic      foe charge    a countercharge, on our terms
+
+     Five are not, and for reasons rather than for effort:
+       15.02 Command Re-roll needs a hook at the moment of a roll, and the
+             AI's rolls happen inside engine calls it does not wrap.
+       15.04 Insane Bravery must fire BEFORE a battle-shock roll, in the
+             Command phase, which this policy does not act in.
+       15.07 Rapid Ingress overlaps chooseReserves, which already decides
+             arrival, and would need a reason to prefer the opponent's turn.
+       15.08 Smokescreen and 15.12 Counteroffensive are both defensive
+             judgements -- "is this unit about to die" -- and the AI has no
+             lookahead to make them with. Guessing would be measured as a
+             heuristic and it would deserve to lose.
+
+     REACTIONS RUN AFTER THE ACTIVE PLAYER HAS ACTED, which is what makes
+     Fire Overwatch mean anything: its window is a unit that has finished
+     a move, so firing at the start of the enemy's Movement phase would be
+     shooting at where they were. See takePhase. */
+
+  /** The best (shooter, target) pair for a stratagem that shoots. */
+  function bestGunPair(g, p, range, filter) {
+    let best = null;
+    for (const u of g.live(p)) {
+      if (filter && filter(u)) continue;
+      if (!(u.def.weapons || []).some(w => w.type === 'R')) continue;
+      for (const t of g.live(1 - p)) {
+        if (g.gap(u, t) > range) continue;
+        const rw = Math.max(1, remainingWounds(t));
+        const dm = damage(g, u, t, (u.def.weapons || []).filter(w => w.type === 'R'), false);
+        const v = Math.min(dm / rw, 1) * killValue(g, t);
+        if (!best || v > best.v) best = { v, u, t };
+      }
+    }
+    return best;
+  }
+
+  /** Own-turn stratagems for the phase we are in. */
+  function takeStratagems(g, p) {
+    if (!stratOn(p)) return;
+    if (g.phase === 'shooting') {
+      /* 15.05 — the target line is an enemy within 8", and the damage is
+         mortal, so cover and toughness do not blunt it. Aim it at whatever is
+         worth the most rather than at whatever is closest. */
+      let best = null;
+      for (const u of g.live(p)) {
+        if (!u.def.kw.some(k => /GRENADES|EXPLOSIVES/i.test(k))) continue;
+        for (const t of g.live(1 - p)) {
+          if (g.gap(u, t) > 8) continue;
+          const v = Math.min(3 / Math.max(1, remainingWounds(t)), 1) * killValue(g, t);
+          if (!best || v > best.v) best = { v, u, t };
+        }
+      }
+      if (best) g.useStratagem('explosives', p, { unit: best.u, target: best.t });
+    } else if (g.phase === 'charge') {
+      // 15.06 — it costs nothing to be wrong: the charge already happened.
+      for (const u of g.live(p)) {
+        if (!u.charged) continue;
+        if (!g.useStratagem('crushing', p, { unit: u })) break;   // once per phase
+      }
+    } else if (g.phase === 'fight') {
+      // 15.03 — on the CHARACTER with the most to hit.
+      let best = null;
+      for (const u of g.live(p)) {
+        if (!u.def.kw.includes('CHARACTER') || !g.canFight(u)) continue;
+        const foe = g.engagedWith(u)[0];
+        if (!foe) continue;
+        const v = killValue(g, foe);
+        if (!best || v > best.v) best = { v, u };
+      }
+      if (best) g.useStratagem('epic', p, { unit: best.u });
+    }
+  }
+
+  /** Stratagems used in the OPPONENT'S turn, after they have acted. */
+  function takeReactions(g, p) {
+    if (!stratOn(p)) return;
+    if (g.phase === 'movement') {
+      // 15.09 — a free round of shooting at something that just moved up.
+      const pick = bestGunPair(g, p, 24, u => g.isEngaged(u) || u.def.kw.includes('TITANIC'));
+      if (pick && pick.v > 0.15 && g.hasLos(pick.u, pick.t))
+        g.useStratagem('overwatch', p, { unit: pick.u, target: pick.t });
+    } else if (g.phase === 'charge') {
+      /* 15.11 — a countercharge. Only worth it when the fight is one we win:
+         a Heroic Intervention into something that kills us is a stratagem spent
+         on losing a unit a turn earlier. */
+      let best = null;
+      for (const u of g.live(p)) {
+        if (g.isEngaged(u)) continue;
+        for (const e of g.live(1 - p)) {
+          if (g.gap(u, e) > 12) continue;
+          const out = damage(g, u, e, g.meleeLoadout(u, null), true);
+          const back = damage(g, e, u, g.meleeLoadout(e, null), true);
+          const net = Math.min(out / Math.max(1, remainingWounds(e)), 1) * killValue(g, e)
+                    - Math.min(back / Math.max(1, remainingWounds(u)), 1) * killValue(g, u);
+          if (net > 0.25 && (!best || net > best.v)) best = { v: net, u };
+        }
+      }
+      if (best) g.useStratagem('heroic', p, { unit: best.u });
+    }
+  }
+
+  function cardSwings(g, p) {
+    if (!missionOn(p)) return null;
+    if (typeof PRIMARY === 'undefined' || !PRIMARY || !PRIMARY.score) return null;
+    if (!g.primary || !g.primary[p] || !g.primary[1 - p]) return null;
+    const key = 'c' + p + 'r' + g.round;
+    const cache = g._aiSwing || (g._aiSwing = {});
+    if (cache[key]) return cache[key];
+
+    const opp = 1 - p, live = g.objectives.filter(o => !o.razed);
+    const out = new Map();
+    let sum = 0, n = 0;
+    for (const o of live) {
+      const saved = o.held;
+      o.held = p;
+      const mineYes = PRIMARY.score(g, p, 'end-of-turn').vp;
+      const theirsNo = PRIMARY.score(g, opp, 'end-of-turn').vp;
+      o.held = opp;
+      const mineNo = PRIMARY.score(g, p, 'end-of-turn').vp;
+      const theirsYes = PRIMARY.score(g, opp, 'end-of-turn').vp;
+      o.held = saved;
+      const swing = (mineYes - mineNo) + (theirsYes - theirsNo);
+      out.set(o.id, swing);
+      if (swing > 0) { sum += swing; n++; }
+    }
+    /* Normalised to the same scale as the constants below (mean ~8), because
+       every other term in posScore is tuned against that scale and a card
+       whose swings run 0-5 would quietly stop the AI caring about ground. */
+    const mean = n ? sum / n : 0;
+    let max = 0;
+    for (const v of out.values()) if (v > max) max = v;
+    const res = mean > 0 ? { map: out, mean, max } : null;
+    cache[key] = res || { map: null, mean: 0 };
+    return cache[key];
+  }
+
+  function objWeight(g, o, p) {
+    if (o.razed) return 0;
+    const sw = cardSwings(g, p);
+    if (sw && sw.map) {
+      let v = sw.map.get(o.id);
+      if (v != null && missionMode(p) === 'invert') v = sw.max - v + 0.5;
+      if (v != null && v > 0) {
+        let w = Math.max(1, Math.min(24, 8 * v / sw.mean));
+        /* The held-state multipliers still apply. The swing already counts
+           denial, so enemy-held is counted twice -- deliberately: the swing
+           says what the objective is worth at the end of THIS turn and the
+           multiplier says which ones are worth walking toward now. */
+        if (o.held === p) w *= 0.55;
+        else if (o.held === (1 - p)) w *= 1.35;
+        return w;
+      }
+      if (v != null && v <= 0) return 1;   // the card pays nothing for it
+    }
+    let w = o.kind === 'centre' ? 10 : o.kind === 'noman' ? 9 : 7;
+    if (o.held === p) w *= 0.55;                 // already ours: worth holding, not piling onto
+    else if (o.held === (1 - p)) w *= 1.35;      // taking one off them swings two ways
+    if (o.homeOf === p) w *= 0.9;
+    if (o.homeOf === (1 - p)) w *= 0.8;          // deep in their zone: usually a trap
+    return w;
+  }
+
+  /* ------------------------------------------------------------ caching */
+  /* Expected damage is position-independent apart from range and line of
+     sight, so it is computed once per phase and then gated by geometry.
+     Without this the movement search is O(units x candidates x enemies)
+     full damage evaluations and a 200-game batch crawls. */
+  function buildTables(g, p) {
+    const mine = g.live(p), foes = g.live(1 - p);
+    const shoot = new Map(), melee = new Map(), incoming = new Map(), incomingMelee = new Map();
+    for (const u of mine) {
+      const rw = (u.def.weapons || []).filter(w => w.type === 'R');
+      const mw = g.meleeLoadout(u, null);
+      for (const t of foes) {
+        shoot.set(u.uid + '>' + t.uid, damage(g, u, t, rw, false));
+        melee.set(u.uid + '>' + t.uid, damage(g, u, t, mw, true));
+      }
+    }
+    for (const e of foes) {
+      const rw = (e.def.weapons || []).filter(w => w.type === 'R');
+      const mw = g.meleeLoadout(e, null);
+      for (const t of mine) {
+        incoming.set(e.uid + '>' + t.uid, damage(g, e, t, rw, false));
+        incomingMelee.set(e.uid + '>' + t.uid, damage(g, e, t, mw, true));
+      }
+    }
+    return { shoot, melee, incoming, incomingMelee, mine, foes };
+  }
+  const look = (m, a, b) => m.get(a.uid + '>' + b.uid) || 0;
+
+  /** Longest ranged weapon, used to know where a unit wants to stand. */
+  function reach(u) {
+    let r = 0;
+    for (const w of (u.def.weapons || [])) if (w.type === 'R' && w.rng > r) r = w.rng;
+    return r;
+  }
+  const isMeleeUnit = (g, u) => {
+    const mw = g.meleeLoadout(u, null);
+    if (!mw.length) return false;
+    return reach(u) <= 12;
+  };
+
+  /* ----------------------------------------------------------- movement */
+  /**
+   * Score a hypothetical position. The unit is moved there, the engine's own
+   * spatial queries are asked, and it is put back — reusing overlapsArea,
+   * hasLos and gap is far more trustworthy than reimplementing them here.
+   */
+  function posScore(g, u, x, y, T, p) {
+    const ox = u.x, oy = u.y;
+    u.x = x; u.y = y;
+    let s = 0;
+    try {
+      const oc = g.unitOC(u);
+
+      // objectives: sitting on one, or being drawn toward the best one.
+      // Scored on ocInArea, not "the blob overlaps" — 14.02 counts the models
+      // actually inside, so a unit parked half off the objective contributes
+      // half of what it looks like it does, and the AI has to want to be ON it.
+      let bestPull = 0;
+      for (const o of g.objectives) {
+        const w = objWeight(g, o, p);
+        if (!w) continue;
+        const held = g.ocInArea(u, o.area);
+        if (held > 0) {
+          s += w * (1 + Math.min(1.5, held / 4));
+        } else {
+          const d = g.gapToPoint(u, o);
+          const pull = w / (1 + d * 0.28);
+          if (pull > bestPull) bestPull = pull;
+        }
+      }
+      s += bestPull * (oc > 0 ? 0.9 : 0.4);
+
+      // what we can shoot from here
+      for (const e of T.foes) {
+        const dm = look(T.shoot, u, e);
+        if (!dm) continue;
+        if (g.gap(u, e) > reach(u)) continue;
+        if (!g.hasLos(u, e)) continue;
+        s += Math.min(dm / Math.max(1, remainingWounds(e)), 1) * killValue(g, e) * 0.55;
+      }
+
+      // what can shoot us. Weighted below our own output: this AI should be
+      // willing to trade, otherwise it never leaves its deployment zone.
+      for (const e of T.foes) {
+        const dm = look(T.incoming, e, u);
+        if (!dm) continue;
+        if (g.gap(e, u) > reach(e)) continue;
+        if (!g.hasLos(e, u)) continue;
+        let taken = Math.min(dm / Math.max(1, remainingWounds(u)), 1) * killValue(g, u) * 0.42;
+        // the fast single-ray form: this runs for every candidate position
+        // against every enemy, and the exact per-model test would multiply the
+        // search cost by the model count for a heuristic
+        if (g.hasCoverFast(e, u)) taken *= 0.6;
+        s -= taken;
+      }
+
+      // melee units want to be inside a plausible charge, not just close
+      if (isMeleeUnit(g, u)) {
+        for (const e of T.foes) {
+          const gp = g.gap(u, e);
+          if (gp > 12) continue;
+          const dm = look(T.melee, u, e);
+          if (!dm) continue;
+          // 2D6 averages 7"; anything under that is a real threat next phase
+          const odds = gp <= 5 ? 1 : gp <= 7 ? 0.7 : gp <= 9 ? 0.35 : 0.12;
+          s += Math.min(dm / Math.max(1, remainingWounds(e)), 1) * killValue(g, e) * odds * 0.8;
+        }
+      } else {
+        /* Standoff. A gunline that walks into charge range gets eaten, and the
+           first version of this file did exactly that -- it scored objectives
+           and outgoing fire but had no notion of being chargeable, which handed
+           melee armies a win rate they had not earned. The same 2D6 odds curve
+           the melee branch uses above is applied here as a cost. */
+        for (const e of T.foes) {
+          const gp = g.gap(u, e);
+          if (gp > 12) continue;
+          const dm = look(T.incomingMelee, e, u);
+          if (!dm) continue;
+          const odds = gp <= 5 ? 1 : gp <= 7 ? 0.7 : gp <= 9 ? 0.35 : 0.12;
+          s -= Math.min(dm / Math.max(1, remainingWounds(u)), 1) * killValue(g, u) * odds * 0.75;
+        }
+      }
+
+      if (g.isHidden(u)) s += 2;
+    } finally {
+      u.x = ox; u.y = oy;
+    }
+    return s;
+  }
+
+  function candidates(g, u, mode) {
+    const out = [];
+    /* 13.06 — coming down off a firing deck is charged against the move like any
+       other vertical distance, so a unit standing 3" up reaches 3" less far.
+       Without this every full-length candidate from a deck is refused by
+       tryMove and the unit silently stands still. */
+    const drop = u.skies ? 0 : (u.z || 0);
+    const allow = Math.max(0,
+      (mode === 'advance' ? u.def.m + (u.advanceRoll || 3.5) : u.def.m) - drop);
+    const RINGS = [1, 0.72, 0.45, 0.22];
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      for (const f of RINGS) out.push({ x: u.x + Math.cos(a) * allow * f, y: u.y + Math.sin(a) * allow * f });
+    }
+    // straight at each objective, which the ring may miss on a long board
+    for (const o of g.objectives) {
+      const dx = o.x - u.x, dy = o.y - u.y, d = Math.hypot(dx, dy) || 1;
+      const f = Math.min(1, allow / d);
+      out.push({ x: u.x + dx * f, y: u.y + dy * f });
+    }
+    return out;
+  }
+
+  /**
+   * Pick a formation and a facing, before moving (F2).
+   *
+   * The choice is doctrinal rather than searched, because the payoff is
+   * positional and this AI has no lookahead to see it: a unit that wants to hold
+   * ground spreads across it, a unit crossing the board narrows, and a shooting
+   * unit standing off presents a line so more of it can see. Facing is always
+   * toward the thing the formation is FOR — the nearest enemy for a screen, the
+   * objective for a line — because an oriented box that points the wrong way is
+   * strictly worse than a huddle.
+   *
+   * setFormation refuses anything that will not fit, so an illegal choice is
+   * free to attempt and simply leaves the unit as it was.
+   */
+  function chooseFormation(g, u, T, p) {
+    if (u.moveMode || g.isEngaged(u)) return;
+    // T.foes is already built for this phase; g.live() here would rebuild and
+    // re-filter the whole unit list once per unit, every turn.
+    const foe = (T.foes || g.live(1 - p)).reduce((b, e) => {
+      const d = g.gap(u, e); return (!b || d < b.d) ? { e, d } : b; }, null);
+    const obj = g.objectives.reduce((b, o) => {
+      if (!objWeight(g, o, p)) return b;
+      const d = g.gapToPoint(u, o); return (!b || d < b.d) ? { o, d } : b; }, null);
+
+    const aim = (t) => Math.atan2(t.y - u.y, t.x - u.x) + Math.PI / 2;   // front edge toward t
+    const melee = isMeleeUnit(g, u);
+    let want = 'huddle', facing = u.facing || 0;
+
+    if (obj && obj.d <= 3 && obj.o) {
+      // sitting on an objective: spread across it so more models are inside 3"
+      want = 'line'; facing = aim(obj.o);
+    } else if (!melee && foe && foe.d > 12) {
+      // a gunline standing off: present a frontage, and screen the lane it holds
+      want = foe.d < 24 ? 'screen' : 'line'; facing = aim(foe.e);
+    } else if (melee && foe && foe.d > 6) {
+      // crossing the board: narrow, to thread terrain and present less to shoot
+      want = 'column'; facing = aim(foe.e);
+    } else if (melee && foe) {
+      want = 'wedge'; facing = aim(foe.e);
+    }
+    /* Only re-form on a real change. Facing is recomputed from scratch every
+       turn, so comparing it exactly would call setFormation -- and through it
+       canStandAt -- for every unit every turn, for a fraction of a degree. */
+    const turned = Math.abs(((facing - (u.facing || 0)) + Math.PI) % (2 * Math.PI) - Math.PI);
+    if (want !== u.formation || turned > 0.35) g.setFormation(u, want, facing);
+  }
+
+  function takeMovement(g, p) {
+    const T = buildTables(g, p);
+    for (const u of T.mine) {
+      if (u.moveMode) continue;
+      // 23.02 — an AIRCRAFT cannot make any move type but an ingress move
+      if (g.isAircraft(u)) { g.remainStationary(u); continue; }
+      chooseFormation(g, u, T, p);
+
+      if (g.isEngaged(u)) {
+        // Fall back only when we cannot hurt what is on us; otherwise stay and fight.
+        const foes = g.engagedWith(u);
+        const out = foes.reduce((s, e) => s + look(T.melee, u, e), 0);
+        const inc = foes.reduce((s, e) => s + damage(g, e, u, g.meleeLoadout(e, null), true), 0);
+        if (out * 1.15 < inc && !u.def.kw.includes('VEHICLE')) {
+          let done = false;
+          for (const c of candidates(g, u, 'normal')) {
+            if (!g.tryMove(u, c.x, c.y, 'fallback')) { done = true; break; }
+          }
+          if (!done) g.remainStationary(u);
+        } else g.remainStationary(u);
+        continue;
+      }
+
+      const stay = posScore(g, u, u.x, u.y, T, p);
+      let best = { s: stay, x: u.x, y: u.y, mode: 'stationary' };
+
+      for (const c of candidates(g, u, 'normal')) {
+        if (g.canStandAt(u, c.x, c.y)) continue;
+        // 03.01 — do not score a destination the engine will refuse the path to
+        if (g.pathCrossesEnemy(u, u.x, u.y, c.x, c.y, { mode: 'normal' })) continue;
+        const s = posScore(g, u, c.x, c.y, T, p);
+        if (s > best.s) best = { s, x: c.x, y: c.y, mode: 'normal' };
+      }
+
+      // Advancing costs most shooting, so only consider it when standing still
+      // is clearly not paying and the unit is not a gunline piece.
+      if (best.mode === 'stationary' && reach(u) <= 18) {
+        for (const c of candidates(g, u, 'advance')) {
+          if (g.canStandAt(u, c.x, c.y)) continue;
+          if (g.pathCrossesEnemy(u, u.x, u.y, c.x, c.y, { mode: 'advance' })) continue;
+          const s = posScore(g, u, c.x, c.y, T, p) * 0.85;
+          if (s > best.s + 1) best = { s, x: c.x, y: c.y, mode: 'advance' };
+        }
+      }
+
+      /* 13.06 / 22.05 — go upstairs when it pays. A unit that is already
+         standing in a ruin and has nowhere better to walk climbs to the deck if
+         that buys Plunging Fire on somebody at ground level: +1 BS for the whole
+         unit is worth more than a 3" reposition it did not want anyway.
+
+         This exists so the rule is REACHABLE from every driver and not just from
+         js/ui.js. Five stratagems in this project were implemented, tested and
+         impossible to reach for months because only one driver knew about them,
+         and a climb nothing ever performs is the same defect. */
+      if (best.mode === 'stationary' && !u.z && g.canClimb(u) && g.deckAt(u.x, u.y) > 0) {
+        const prey = T.foes.some(e => !e.z && g.gap(u, e) <= Game.PLUNGING_RANGE && g.hasLos(u, e));
+        if (prey && !g.tryMove(u, u.x, u.y, 'normal', { climb: true })) continue;
+      }
+      if (best.mode === 'stationary') { g.remainStationary(u); continue; }
+      /* 21.03 — take to the skies only when a wall is actually in the way. It
+         costs 2" of the move, so a FLYING unit crossing open ground pays for
+         nothing; and the price can put the chosen spot out of reach, so the
+         destination is pulled back down the same line rather than abandoned. */
+      if (g.canFly(u) && g.pathCrossesDense(u, u.x, u.y, best.x, best.y) &&
+          !g.takeToTheSkies(u)) {
+        const base = best.mode === 'advance' ? u.def.m + (u.advanceRoll || 0) : u.def.m;
+        const allow = Math.max(0, base - 2);
+        const d = Math.hypot(best.x - u.x, best.y - u.y);
+        if (d > allow) {
+          const f = allow / d;
+          best.x = u.x + (best.x - u.x) * f;
+          best.y = u.y + (best.y - u.y) * f;
+        }
+      }
+      if (g.tryMove(u, best.x, best.y, best.mode)) g.remainStationary(u);
+    }
+  }
+
+  /* ----------------------------------------------------------- shooting */
+  function takeShooting(g, p) {
+    const T = buildTables(g, p);
+    /* H2 FOCUS FIRE. The header calls this out: "No target priority across
+       units. Each unit picks its own best target, so two units may overkill one
+       thing while ignoring another. The overkill CAP below softens this but
+       does not solve it."
+
+       The cap cannot solve it, because it is computed per unit against a target
+       that is still at full wounds as far as this unit knows. What every unit
+       after the first needs is the MARGINAL value of its shooting: how much of
+       the target this volley kills that the volleys already fired this phase
+       did not. Book-keeping is one number per target.
+
+         before = min(committed / wounds, 1)
+         after  = min((committed + mine) / wounds, 1)
+         frac   = after - before
+
+       Both halves matter. A target already committed to death returns frac ~ 0,
+       so the unit looks elsewhere instead of tipping a corpse; and a target one
+       volley short of dying returns nearly its whole value to the unit that can
+       finish it, which is the concentration half. A dead unit shoots back for
+       nothing, so killing one outright is worth more than wounding two. */
+    const committed = focusOn(p) ? new Map() : null;
+    for (const u of T.mine) {
+      // M8 objective actions are usually worth more than a round of shooting
+      const acts = g.availableActions(u);
+      if (acts.length && !g.startAction(u, acts[0].target)) continue;
+
+      if (!g.canShoot(u)) continue;
+
+      /* 10.02 — a unit selects ONE shooting type. Try each it is eligible for
+         and keep the best target found across all of them. The damage model
+         does not know about the close-quarters -1 or the indirect thresholds,
+         so this compares types on which weapons and targets they unlock rather
+         than on their exact hit chance — enough to prefer close-quarters over
+         nothing when engaged, and to reach for indirect at a target it cannot
+         see. */
+      let best = null;
+      for (const ty of g.shootingTypes(u)) {
+        const weps = (u.def.weapons || []).filter(w => w.type === 'R' && g.weaponUsable(u, w, ty));
+        if (!weps.length) continue;
+        const seen = new Map();
+        for (const w of weps) for (const t of g.validTargets(u, w, ty)) {
+          if (!seen.has(t)) seen.set(t, []);
+          seen.get(t).push(w);
+        }
+        for (const [t, ws] of seen) {
+          const dm = damage(g, u, t, ws, false);
+          const rw = Math.max(1, remainingWounds(t));
+          const prior = committed ? (committed.get(t.uid) || 0) : 0;
+          // cap the fraction at 1 so a unit does not chase an already-doomed target
+          const frac = committed
+            ? Math.min((prior + dm) / rw, 1) - Math.min(prior / rw, 1)
+            : Math.min(dm / rw, 1);
+          let v = frac * killValue(g, t);
+          if (g.hasCoverFast(u, t)) v *= 0.8;
+          if (ty === 'indirect') v *= 0.5;          // hits on 6 unless spotted
+          // finishing a unit off is worth more than spreading damage around
+          if (prior + dm >= rw && prior < rw) v *= 1.25;
+          if (!best || v > best.v) best = { v, t, ws, ty };
+        }
+      }
+      if (best && best.v > 0) {
+        u.shootType = best.ty;                      // read by resolveAttacks
+        /* Booked BEFORE the dice, on the expectation rather than the result.
+           Booking the actual damage afterwards would be the same greedy
+           allocation with extra steps: the next unit chooses on what it expects
+           to happen, and the engine has already applied the real casualties to
+           remainingWounds() by then, so counting both would double-count. */
+        if (committed)
+          committed.set(best.t.uid, (committed.get(best.t.uid) || 0) +
+                                    damage(g, u, best.t, best.ws, false));
+        g.resolveAttacks(u, best.t, best.ws, false);
+        u.shot = true;
+      }
+    }
+  }
+
+  /* ------------------------------------------------------------- charge */
+  function takeCharge(g, p) {
+    const T = buildTables(g, p);
+    for (const u of g.live(p)) {
+      if (!g.canCharge(u)) continue;
+      const near = g.chargeTargets(u);
+      if (!near.length) continue;
+
+      // Is any of this worth it? Compare our melee output against what the
+      // target will swing back, and do not charge purely to die.
+      let worth = 0;
+      for (const t of near) {
+        if (g.gap(u, t) > 11) continue;
+        const out = look(T.melee, u, t);
+        const back = damage(g, t, u, g.meleeLoadout(t, null), true);
+        const net = Math.min(out / Math.max(1, remainingWounds(t)), 1) * killValue(g, t)
+                  - Math.min(back / Math.max(1, remainingWounds(u)), 1) * killValue(g, u) * 0.5;
+        if (net > worth) worth = net;
+      }
+      if (worth <= 0.5) continue;
+
+      // C6 / 11.02 — roll first, then choose from what the roll actually reaches.
+      const r = g.rollCharge(u);
+      if (r.err) continue;
+      const reachable = r.reachable || g.reachableChargeTargets(u);
+      if (!reachable.length) continue;
+
+      let best = null;
+      for (const t of reachable) {
+        const out = look(T.melee, u, t);
+        const back = damage(g, t, u, g.meleeLoadout(t, null), true);
+        const v = Math.min(out / Math.max(1, remainingWounds(t)), 1) * killValue(g, t)
+                - Math.min(back / Math.max(1, remainingWounds(u)), 1) * killValue(g, u) * 0.5;
+        if (!best || v > best.v) best = { v, t };
+      }
+      if (best && best.v > 0) g.commitCharge(u, [best.t]);
+    }
+  }
+
+  /* -------------------------------------------------------------- fight */
+  /**
+   * BOTH players fight in the Fight phase, so this is scoped to the sides the
+   * AI actually controls. Without that scoping an AI-vs-random comparison has
+   * the AI resolving its opponent's melee as well, and the result is garbage.
+   */
+  function takeFight(g, sides) {
+    const owns = u => sides.includes(u.owner);
+
+    // 12.02 — pile in before anyone swings
+    g.pileInStep(sides);
+
+    /* 12.04 — players ALTERNATE selecting one unit each. So this acts only
+       while the sequence is on one of our sides, and returns the moment it is
+       not; playGame calls both policies round-robin until the step is done. */
+    let guard = 0;
+    while (guard++ < 200) {
+      if (g.fightStepOver() || !sides.includes(g.fightTurn)) break;
+      const able = g.units.filter(u => !u.dead && owns(u) && g.canFightNow(u));
+      if (!able.length) {
+        // nothing to select: pass if the rules allow it, else let normalise move on
+        if (g.canPassFight(g.fightTurn)) g.passFight(g.fightTurn); else break;
+        continue;
+      }
+      // resolve the hardest hitter first — it may remove models before they swing
+      let best = null;
+      for (const u of able) {
+        /* 12.06 — a unit that is eligible to fight but is NOT engaged makes an
+           overrun fight, which grants an extra pile-in first. That is how a unit
+           whose charge target died reaches a new enemy instead of standing idle. */
+        if (!g.engagedWith(u).length && g.canOverrun(u)) g.overrunPileIn(u);
+        const foes = g.engagedWith(u);
+        const mw = foes.length ? g.meleeLoadout(u, null) : [];
+        if (!mw.length) continue;
+        for (const t of foes) {
+          const dm = damage(g, u, t, mw, true);
+          const v = Math.min(dm / Math.max(1, remainingWounds(t)), 1) * killValue(g, t);
+          if (!best || v > best.v) best = { v, u, t, mw };
+        }
+      }
+      if (!best) {
+        // eligible but with nothing to swing at — spend the activation
+        g.markFought(able[0]);
+        continue;
+      }
+      g.resolveAttacks(best.u, best.t, best.mw, true);
+      g.markFought(best.u);          // hands the sequence to the opponent
+    }
+  }
+
+  /* --------------------------------------------------------- deployment */
+  /** How good a spot this is to stand in, before the battle starts. */
+  function placeScore(g, u, x, y, forward) {
+    const p = u.owner, cx = g.w / 2, cy = g.h / 2;
+    const ox = u.x, oy = u.y; u.x = x; u.y = y;
+    let s = 0;
+    try {
+      for (const o of g.objectives) {
+        const w = objWeight(g, o, p);
+        if (!w) continue;
+        if (g.overlapsArea(u, o.area)) s += w * 1.6;
+        else s += w / (1 + g.gapToPoint(u, o) * 0.22);
+      }
+      // forward units push toward the middle, gunlines hang back
+      const toCentre = Math.hypot(x - cx, y - cy);
+      s += forward ? -toCentre * 0.12 : toCentre * 0.05;
+      if (g.areasContaining(u, false).length) s += 2.5;      // cover / obscuring
+      // spacing: crowding wastes board control and invites blast
+      for (const o of g.live(p)) {
+        if (o === u) continue;
+        const d = g.gap(u, o);
+        if (d < 3) s -= (3 - d) * 1.2;
+      }
+    } finally { u.x = ox; u.y = oy; }
+    return s;
+  }
+
+  /**
+   * Deployment is a placement problem, not a movement one: spread out, stay in
+   * the zone, and favour ground that is near the objectives we will want.
+   * Shooty units want range and cover; melee units want to be as far forward
+   * as the zone allows. An INFILTRATORS unit is the one exception to "stay in
+   * the zone" — see the 24.20 block below.
+   */
+  function deployOne(g, u) {
+    const p = u.owner, z = g.zones[p];
+    const xs = z.map(q => q.x), ys = z.map(q => q.y);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs);
+    const y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const forward = isMeleeUnit(g, u) || reach(u) < 18;
+
+    let best = null;
+    for (let i = 0; i < 400; i++) {
+      const x = x0 + g.rand() * (x1 - x0);
+      const y = y0 + g.rand() * (y1 - y0);
+      if (!g.inZone(x, y, p)) continue;
+      if (g.canStandAt(u, x, y)) continue;
+      const s = placeScore(g, u, x, y, forward);
+      if (!best || s > best.s) best = { s, x, y };
+    }
+
+    /* 24.20 — an INFILTRATORS unit may set up anywhere more than 8" from the
+       enemy zone and every enemy unit, which is usually much closer to the
+       midfield objectives. Scored on the same scale as an in-zone spot and only
+       taken if it genuinely wins, so this can never make deployment worse.
+
+       Known gap: a unit with BOTH Infiltrators and Scouts forfeits its scout
+       move by infiltrating, because 24.32 is eligible only while the unit is
+       wholly within its own zone — and placeScore does not know that, so it
+       compares a forward spot against an in-zone one that would also have got a
+       free move. Infiltrating usually still lands further up, so this is a
+       mis-scoring rather than a mistake, but it is a real one. Aeldari Rangers
+       and Space Marine Scout Squads are both this shape. */
+    if (g.canInfiltrate(u)) {
+      for (let i = 0; i < 500; i++) {
+        const x = g.rand() * g.w, y = g.rand() * g.h;
+        if (g.inZone(x, y, p)) continue;          // in-zone is the loop above
+        if (g.infiltrateLegal(u, x, y)) continue;
+        if (g.canStandAt(u, x, y)) continue;
+        const s = placeScore(g, u, x, y, forward);
+        if (!best || s > best.s) best = { s, x, y, infil: true };
+      }
+    }
+
+    if (best && !g.deployUnit(u, best.x, best.y)) return true;
+
+    // fall back to anywhere legal rather than leaving the unit undeployed
+    for (let i = 0; i < 600; i++) {
+      const x = x0 + g.rand() * (x1 - x0);
+      const y = y0 + g.rand() * (y1 - y0);
+      if (!g.inZone(x, y, p)) continue;
+      if (!g.deployUnit(u, x, y)) return true;
+    }
+    return false;
+  }
+
+  /* ----------------------------------------------------------- reserves */
+  /**
+   * The share of the army the AI is willing to hold in Strategic Reserves.
+   *
+   * 20.01 caps reserves at half the army. Committing all of that is a trap:
+   * primary scoring starts in battle round 2 and reserves cannot arrive before
+   * it, so everything held back concedes the opening objectives. A third is a
+   * starting point, not a result — it is a number to be measured with
+   * tools/archetype.js, not argued about.
+   *
+   * Mutable so a harness can sweep it: `node tools/archetype.js --reserve 0.5`.
+   * Setting it to 0 turns reserves off entirely, which is the control.
+   */
+  /* missionAware: false | true | [p0, p1]. Per seat, so one policy can be
+     duelled against the other in the same game -- see tools/duel.js. Default
+     off, so every existing suite and every recorded number is unchanged. */
+  /* stratagems DEFAULTS ON, and it is the only one of the three that does.
+     It is the only one measured better: 54.6% [50.6, 58.6] over 600 duelled
+     games, +4.69 VP and +3.19 primary VP a game, every interval clear of its
+     null (tools/duel.js, and the addendum of 2026-09-11). missionAware and
+     focusFire were measured and are null, so they stay off -- a heuristic that
+     cannot be shown to help is not a default.
+
+     TURNING THIS ON MOVES THE BASELINE. Any batch number taken before
+     2026-09-11 was measured against an opponent that spent no CP at all. */
+  const CFG = { reserveShare: 0.33, missionAware: false, focusFire: false,
+                stratagems: true };
+
+  /**
+   * 20.01 / 24.09 — decide what to hold back, before anything is deployed.
+   *
+   * Only DEEP STRIKE units are worth reserving. Without it a unit arrives wholly
+   * within 6" of a battlefield edge (20.04), which is nearly always further from
+   * the fight than where it would have deployed, so reserving it is a straight
+   * loss. With it, the unit picks its spot anywhere more than 8" from the enemy.
+   *
+   * Shortest reach first: a melee or close-range unit gains most from choosing
+   * where it appears, while a 48" gunline profits nothing from arriving late.
+   */
+  function chooseReserves(g, p) {
+    if (g.phase !== 'deploy' || CFG.reserveShare <= 0) return 0;
+    const cap = Math.min(g.reserveCap(), (g.pointsLimit || 2000) * CFG.reserveShare);
+    const cands = g.units
+      .filter(u => u.owner === p && !u.merged && !u.deployed && g.canDeepStrike(u))
+      .sort((a, b) => reach(a) - reach(b));
+    let spent = 0;
+    for (const u of cands) {
+      const pts = u.def.pts || 0;
+      if (spent + pts > cap) continue;
+      if (g.setReserve(u, true)) continue;   // engine refused: FORTIFICATION, or the 20.01 cap
+      spent += pts;
+    }
+    return spent;
+  }
+
+  /**
+   * 20.03 / 20.04 — bring reserves on during the Movement phase.
+   *
+   * cullReserves destroys anything still in reserve at the end of round 3, so
+   * arriving somewhere mediocre beats not arriving. The random sample is backed
+   * by a coarse grid scan for exactly that reason: on a crowded board a legal
+   * arrival point can be a small target, and losing the unit outright is far
+   * worse than landing it in a poor spot.
+   */
+  function takeReserves(g, p) {
+    // ai.js does not assume the engine's globals are in scope (see line ~150)
+    const SAFE = (typeof Game !== 'undefined' && Game.RESERVE_SAFE) || 8;
+    for (const u of g.units.filter(x => x.owner === p && g.canIngress(x))) {
+      let best = null;
+      const consider = (x, y) => {
+        if (g.ingressLegal(u, x, y)) return;
+        let s = placeScore(g, u, x, y, true);
+        // a deep striker arrives to do something: reward landing near a target
+        const ox = u.x, oy = u.y; u.x = x; u.y = y;
+        try {
+          let near = Infinity;
+          for (const e of g.live(1 - p)) near = Math.min(near, g.gap(u, e));
+          if (near < Infinity) s += 8 / (1 + Math.max(0, near - SAFE) * 0.25);
+        } finally { u.x = ox; u.y = oy; }
+        if (!best || s > best.s) best = { s, x, y };
+      };
+      for (let i = 0; i < 400; i++) consider(g.rand() * g.w, g.rand() * g.h);
+      if (!best) for (let x = 2; x < g.w; x += 2) for (let y = 2; y < g.h; y += 2) consider(x, y);
+      if (best) g.ingress(u, best.x, best.y);
+    }
+  }
+
+  /**
+   * Deploy everybody. `sides` are the players this AI will go on to PLAY, and
+   * it only reserves for those.
+   *
+   * That distinction is load-bearing. deployAll places both armies even in a
+   * mixed-policy game — tests/airun.js deploys with it and then plays only one
+   * side, leaving the other to randomPolicy, which has no ingress logic. Holding
+   * units back for a player who will never bring them on means 20.04 destroys
+   * them at the end of round 3 without their ever arriving: measured at 13 of 48
+   * reserved units silently deleted, all on the side the AI was being scored
+   * against. Reserving only for the sides being played makes that impossible.
+   */
+  function deployAll(g, sides) {
+    let guard = 0;
+    // reserves are declared before anything is set up (20.01)
+    for (const p of (sides || [0, 1])) chooseReserves(g, p);
+    // ...and so is who rides in what (18.01)
+    for (const p of [0, 1]) loadTransports(g, p);
+    while (!g.allDeployed() && guard++ < 3000) {
+      const p = g.nextDeployer();
+      // 23.01 / 18.01 — an AIRCRAFT is already in reserves, and a unit that
+      // starts embarked is already placed; neither is set up on the board
+      const u = g.units.find(x => x.owner === p && !x.deployed && !x.merged &&
+                                  !x.inReserve && !x.embarkedIn);
+      if (!u) break;
+      if (!deployOne(g, u)) {
+        // give up on this one so the battle can still start
+        u.deployed = true; u.x = g.w / 2; u.y = p === 0 ? 3 : g.h - 3;
+        g.deployTurn = 1 - g.deployTurn;
+        if (g.allDeployed()) g.beginBattle();
+      }
+    }
+    return g.allDeployed();
+  }
+
+  /**
+   * 18.01 — fill the transports before the battle.
+   *
+   * A list that paid for a Rhino paid for it to carry something, and the squad
+   * that walks beside it is the squad that arrives late. The rule the AI plays
+   * is deliberately plain: each transport takes the largest eligible unit that
+   * still fits, shortest reach first, because a 48" gunline gains nothing from
+   * riding and a melee squad gains the board.
+   */
+  function loadTransports(g, p) {
+    if (g.phase !== 'deploy') return 0;
+    const mine = g.units.filter(u => u.owner === p && !u.merged && !u.dead);
+    const transports = mine.filter(u => g.isTransport(u) && !u.inReserve);
+    let loaded = 0;
+    for (const t of transports) {
+      const riders = mine
+        .filter(u => !u.deployed && !u.inReserve && !u.embarkedIn && !g.canCarry(t, u))
+        .sort((a, b) => reach(a) - reach(b) || b.models - a.models);
+      for (const u of riders) {
+        if (g.canCarry(t, u)) continue;             // no longer fits
+        if (!g.embarkAtStart(u, t)) loaded++;
+        if (g.capacityLeft(t) <= 0) break;
+      }
+    }
+    return loaded;
+  }
+
+  /**
+   * 18.04 — get out when there is something to get out for.
+   *
+   * The transport is a delivery system, so the passengers leave when the ride
+   * has arrived: an objective or an enemy within a short walk. Otherwise they
+   * stay aboard, which is what keeps them alive on the way across.
+   */
+  function takeDisembark(g, p) {
+    for (const u of g.units) {
+      if (u.owner !== p || u.dead || u.merged || !u.embarkedIn) continue;
+      const mode = g.disembarkMode(u);
+      if (!mode) continue;
+      const t = u.embarkedIn;
+      const near = g.objectives.some(o => !o.razed && g.gapToArea(t, o.area) <= 9) ||
+                   g.live(1 - p).some(e => g.gap(t, e) <= 12);
+      if (!near) continue;
+      // a combat disembark costs models; only take one to reach an objective
+      if (mode === 'combat' && !g.objectives.some(o => !o.razed && g.gapToArea(t, o.area) <= 6)) continue;
+      const reach = mode === 'combat' ? 6 : 3;
+      let best = null;
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2;
+        for (const f of [0.9, 0.6]) {
+          const x = t.x + Math.cos(a) * reach * f, y = t.y + Math.sin(a) * reach * f;
+          if (g.disembarkLegal(u, x, y, mode)) continue;
+          const s = placeScore(g, u, x, y, false);
+          if (!best || s > best.s) best = { s, x, y };
+        }
+      }
+      if (best) g.disembark(u, best.x, best.y);
+    }
+  }
+
+  /* ---------------------------------------------------------- the phase */
+  /**
+   * Play the current phase for the sides this AI controls (default: whoever is
+   * active). Never advances the phase itself — the caller owns nextPhase(), so
+   * this composes with a different policy on the other side.
+   *
+   * Movement, Shooting and Charge belong to the active player and the engine
+   * enforces that; only Fight is shared, and it is scoped explicitly.
+   */
+  function takePhase(g, sides) {
+    const mine = sides || [g.activePlayer];
+    g.units.forEach(u => { u._aiThreat = null; });
+    const p = g.activePlayer;
+    /* Reactions belong to whichever of our seats is NOT the active player, and
+       they run after the active player has acted -- Fire Overwatch's window is
+       a unit that has finished a move, so firing first would be shooting at
+       where it used to be. In the branch where we do not drive the active
+       player at all, the other policy has not moved yet when this runs; that
+       path is not what tools/duel.js exercises and the timing there is a
+       known approximation. */
+    const react = () => { for (const s of mine) if (s !== p) takeReactions(g, s); };
+    if (g.phase === 'fight') { takeStratagems(g, p); takeFight(g, mine); return; }
+    if (!mine.includes(p)) { react(); return; }
+    // 20.04 — reserves arrive in the Movement phase, before anything else moves
+    /* 18.04 — twice, because both orders are real. Before the transports move,
+       a TACTICAL disembark lets the passengers get out and still walk; after
+       they move, a RAPID one is the Rhino delivering its squad, which is the
+       whole point of owning one. The first pass only fires when the ride has
+       already arrived somewhere worth standing, so nobody gets out at home. */
+    if (g.phase === 'movement') {
+      takeReserves(g, p); takeDisembark(g, p); takeMovement(g, p); takeDisembark(g, p);
+    }
+    else if (g.phase === 'shooting') { takeStratagems(g, p); takeShooting(g, p); }
+    else if (g.phase === 'charge') { takeCharge(g, p); takeStratagems(g, p); }
+    react();
+  }
+
+  /**
+   * Play a whole game out. `opts.sides` are the players this AI runs;
+   * `opts.other(g, sides)` is an optional policy for everyone else, called for
+   * the same phase so the two can share the Fight phase properly.
+   */
+  function playGame(g, opts = {}) {
+    const sides = opts.sides || [0, 1];
+    const rest = [0, 1].filter(s => !sides.includes(s));
+    let steps = 0;
+    while (!g.gameOver && steps++ < (opts.maxSteps || 600)) {
+      if (g.phase === 'fight') {
+        /* 12.04 alternation: each policy acts only while the sequence is on one
+           of its own sides, so drive them round-robin until the step is done or
+           neither can make progress. */
+        for (let k = 0; k < 400 && !g.fightStepOver(); k++) {
+          const before = `${g.fightTurn}:${g.fightStep}:${g.units.filter(u => u.fought).length}`;
+          takePhase(g, sides);
+          if (rest.length && opts.other) opts.other(g, rest);
+          if (before === `${g.fightTurn}:${g.fightStep}:${g.units.filter(u => u.fought).length}`) break;
+        }
+        // consolidation happens after all the fighting (12.07)
+        g.consolidateStep(sides);
+        if (rest.length) g.consolidateStep(rest);
+      } else {
+        takePhase(g, sides);
+        if (rest.length && opts.other) opts.other(g, rest);
+      }
+      g.nextPhase();
+    }
+    return g;
+  }
+
+  return { takePhase, takeFight, playGame, deployAll, deployOne, loadTransports,
+           takeDisembark, chooseReserves, takeReserves, placeScore, chooseFormation,
+           CFG, candidates,
+           damage, weaponDamage, threat, killValue, objWeight, posScore,
+           buildTables, remainingWounds, avgDice, woundOn, reach, isMeleeUnit };
+})();
+
+if (typeof module !== 'undefined' && module.exports) module.exports = AI;

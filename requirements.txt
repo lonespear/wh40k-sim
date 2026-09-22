@@ -1,0 +1,5 @@
+# The app and its build tools need nothing beyond the standard library --
+# update_mfm.py ships its own YAML reader for exactly that reason.
+#
+# numpy is only for the reinforcement-learning bridge (tools/wh40k_env.py).
+numpy>=1.24

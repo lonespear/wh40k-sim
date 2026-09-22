@@ -1,0 +1,8 @@
+# Every commit was warning "LF will be replaced by CRLF". Normalise in the repo
+# and let each checkout use its platform's endings.
+* text=auto eol=lf
+
+# Generated / binary data that must never be touched
+*.png binary
+*.pdf binary
+*.zip binary
