@@ -1852,3 +1852,121 @@ mission cards and are still tracked; they are the same kind of content as `layou
 scoring cannot run without them. That is a decision, not an oversight. And the charge "no room"
 31% → 6% figure, quoted in the simplifications list, has no run recorded anywhere; it is now
 marked as uncited rather than repeated as a measurement.
+
+---
+
+## Addendum, 2027-01-01 — Chop went 60-0 against a GT-winning gunline, and two AI fixes barely moved it
+
+The six armies of `data/chop/armies.json` were put on the 20 published cards with each player's
+own primary for the first time (seats swapped, seed 11, `tools/matchup.js`). Chop is a World Eaters
+list; the other five are lists that placed first to fourth at events of 35 to 91 players.
+
+| Chop against | result | win rate |
+|---|---|---|
+| Iron Hands gunline | 60-0 | 100% [94, 100] |
+| Orks, rigs and planes | 60-0 | 100% [94, 100] |
+| Imperial Knights | 58-1, 1 drawn | 98% [91, 100] |
+| Custodes | 58-2 | 97% [89, 99] |
+| World Eaters (the near-mirror) | 21-39 | 35% [24, 48] |
+
+**No list that wins a 46-player GT loses sixty games in sixty.** The one army that beats Chop is
+the other World Eaters list, which says the result is about how World Eaters are modelled and not
+about Chop. §3D measured a 73% melee share across archetypes on the invented boards; for this one
+melee list on the cards the skew is far beyond that.
+`tools/diagnose.js` was written to find out why. It found three things. The first is measured in win
+rate; the second is measured in sight lines and its effect on win rate is not yet known; the third
+is two policy changes, each tried and each worth little.
+
+### 1. The rules are lopsided, and that is most of it against everything but the gunline
+
+`--strip approx` removes effects applied under a stated simplification (an army rule played as
+always on); `--strip fx` removes every read or encoded effect and leaves core rules and weapon
+profiles. 40 games each.
+
+| Chop against | all rules | `--strip approx` | `--strip fx` |
+|---|---|---|---|
+| Imperial Knights | 98% | 79% [64, 89] | **53% [37, 67]** |
+| Custodes | 97% | 74% [59, 85] | 68% [52, 80] |
+| Iron Hands | 100% | 90% [77, 96] | 80% [65, 90] |
+
+Against Knights the whole of the skew is rules: with none, the pairing is a coin flip. Chop's
+Blessings of Khorne are played as Sustained Hits and Lethal Hits every round, and no opponent has
+its army rule, its detachment rule or a single faction stratagem. That is a modelling debt, not an
+AI one, and no policy change will pay it.
+
+### 2. On the cards a gunline sees a seventh of what is in range
+
+Iron Hands, special rules stripped, 12 games, per shooting phase: the wounds the army could expect
+with every gun on its best target **in range**, the same requiring **line of sight**, and what it
+**dealt**.
+
+| round | in range | in sight | dealt |
+|---|---|---|---|
+| 1 | 65.7 | 33.6 | 14.3 |
+| 2 | 81.8 | 24.2 | 12.5 |
+| 3 | 51.8 | 27.2 | 11.8 |
+
+Over 3,362 (gun unit, enemy in range) pairs, `hasLos` saw **15%**. It casts one ray, unit centre
+to unit centre. Asked of up to six derived model positions a side (`Game.modelPoints`) — any model
+to any model, which is what "can this unit see that one" means on a table — the same pairs come
+to **24%**. The single ray costs a gunline about a third of its sight lines, and whether 13.09 to
+13.11 are otherwise read correctly could not be checked here: `data/rules_core.json` was not in
+this workspace. **This is the open question with the most riding on it**, and it is an engine
+question.
+
+Chop, meanwhile, charged in round 1 in 12 games of 12. At the start of its Movement phase 31% of
+the gunline stood inside 12" of a melee unit and 84% inside that unit's Move + 12".
+
+### 3. Two changes to `js/ai.js`, both measured, both left OFF
+
+**H6 `standoff`.** The standoff term only costs a shooting unit for enemies inside 12" now; a
+charge is declared after a move, so the distance that matters is the gap less the charger's Move.
+H6 uses that, in movement and at set-up. On for the Iron Hands seat only, same 60 seeds, paired:
+
+| | base | H6 | paired difference |
+|---|---|---|---|
+| Iron Hands units left | 3.15 | 5.80 | **+2.65 [+1.54, +3.76]** |
+| Iron Hands VP | 36.97 | 33.53 | -3.43 [-7.41, +0.54] |
+| VP margin | -42.43 | -47.17 | -4.73 [-11.28, +1.81] |
+| games won | 0 | 1 | |
+
+It survives and it does not score. That is the trade the comment in `posScore` predicted ("this AI
+should be willing to trade, otherwise it never leaves its deployment zone"), now with a number on
+it. **Off.**
+
+**H7 `modelCap`.** `weaponDamage` multiplied unsaved wounds by mean Damage, as if a lascannon's six
+could be spent on three Berzerkers; 05.04 loses the excess and the engine does. Every volley and
+swing of those 12 games, what the model expected (capped at the wounds the target had) against
+what came off:
+
+| | n | actual / expected | with H7 |
+|---|---|---|---|
+| shooting into squads of 1-3 wound models | 187 | **0.54** | 0.84 |
+| shooting into big or single models | 105 | 0.89 | 0.78 |
+| melee into squads | 134 | 0.90 | 0.90 |
+| melee into big or single models | 209 | 0.92 | 0.93 |
+
+The estimate was nearly double the truth for exactly one case, and it is the case a gunline is
+made of. H7 is E[min(Damage, wounds per model)]. On results, 60 paired games, all rules on:
+
+| H7 on for | Iron Hands wins | VP margin, paired | Iron Hands units left |
+|---|---|---|---|
+| Iron Hands only | 3 of 60 | -0.15 [-6.84, +6.54] | +0.10 [-0.76, +0.96] |
+| both seats | 7 of 60 | +5.77 [-0.65, +12.19] | +0.97 [+0.05, +1.88] |
+
+A corrected estimate that barely moves the result is the pattern of the 2026-09-11 addendum (H1, H2
+and H5) again: refining a choice the AI was already making is worth little. It is **off by default** because a default is earned on
+`tools/duel.js` over the corpus, which this workspace did not have — `node tools/duel.js --heur
+modelCap --games 600` is the run that decides it. It is the better estimate either way.
+
+### What this says to do next, in order
+
+1. **Level the rules.** Blessings of Khorne as written, and each opponent's army rule. Cause 1 says this
+   is worth more than everything else here put together against three of the four armies.
+2. **Decide the sight rule** against the text of 13.09 to 13.11.
+3. Only then the policy — and by the 2026-09-11 pattern and H6/H7 above, the gains are in things the AI
+   does not do at all (screening, holding a counter-charge, the faction stratagems), not in
+   re-weighting what it does.
+
+One gap in the cards: none of the 20 is Purge the Foe against Purge the Foe, which is the pairing
+for four of these five opponents. Batch runs cycle all 20.

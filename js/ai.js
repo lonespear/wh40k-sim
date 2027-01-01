@@ -58,6 +58,36 @@ const AI = (() => {
     return n * (sides + 1) / 2 + flat;
   }
 
+  /**
+   * Mean of min(damage, cap): what one unsaved attack removes from a model with `cap` wounds
+   * left. "D6+1" against a 2-wound model is 2, not 4.5. `add` is a flat change made before the
+   * cap (Melta's bonus, a -1 Damage ability), and the result is never below 1 unless cap is.
+   */
+  function avgCapped(expr, cap, add) {
+    const s = String(expr == null ? 1 : expr).trim().toUpperCase();
+    const m = /^(\d*)D(\d+)\s*([+-]\s*\d+)?$/.exec(s);
+    const lim = v => Math.min(cap, Math.max(1, v + (add || 0)));
+    if (!m) { const v = parseFloat(s); return lim(isNaN(v) ? 1 : v); }
+    const n = Math.min(3, m[1] ? +m[1] : 1), sides = +m[2];
+    const flat = m[3] ? +m[3].replace(/\s+/g, '') : 0;
+    let sum = 0, count = 0;
+    const walk = (k, acc) => {
+      if (k === n) { sum += lim(acc + flat); count++; return; }
+      for (let f = 1; f <= sides; f++) walk(k + 1, acc + f);
+    };
+    walk(0, 0);
+    return sum / count;
+  }
+
+  /* Whose decision is being made right now. The damage model is asked about both sides -- what
+     I deal and what I take -- by whichever seat is choosing, so a per-seat switch on it has to
+     follow the chooser, not the attacker. Set wherever a seat starts deciding. */
+  let DECIDER = 0;
+  function capOn() {
+    const m = CFG.modelCap;
+    return Array.isArray(m) ? !!m[DECIDER] : !!m;
+  }
+
   const has = (w, k) => (w.kw || []).some(x => x.toUpperCase().startsWith(k.toUpperCase()));
   function kwNum(w, name) {
     const k = (w.kw || []).find(x => x.toUpperCase().startsWith(name.toUpperCase()));
@@ -137,6 +167,19 @@ const AI = (() => {
     let dmg = avgDice(w.d);
     if (has(w, 'Melta') && !melee && g.gap(att, tgt) <= (w.rng || 0) / 2) dmg += kwNum(w, 'Melta');
     if ((tgt.def.abilities || []).some(a => /subtract 1 from the Damage/i.test(a.d))) dmg = Math.max(1, dmg - 1);
+    /* H7 -- A WOUND DOES NOT CARRY OVER. 05.04 allocates each attack to one model and loses the
+       excess, and the engine does exactly that; this model multiplied wounds by mean Damage as
+       if a lascannon's six could be spent on three Berzerkers. Measured over every volley of 12
+       games on the published boards, shooting into squads of 1-3 wound models delivered 0.54 of
+       what this function promised, while melee and shooting into big models delivered 0.89-0.96.
+       The bias is one-sided: it only ever flatters multi-damage guns pointed at infantry. */
+    if (capOn()) {
+      const per = Math.max(1, (grp && grp.w) || (tgt.def && tgt.def.w) || 1);
+      let add = 0;
+      if (has(w, 'Melta') && !melee && g.gap(att, tgt) <= (w.rng || 0) / 2) add += kwNum(w, 'Melta');
+      if ((tgt.def.abilities || []).some(a => /subtract 1 from the Damage/i.test(a.d))) add -= 1;
+      dmg = avgCapped(w.d, per, add);
+    }
 
     let total = (normalWounds * pFail + mortalWounds) * dmg;
 
@@ -228,6 +271,54 @@ const AI = (() => {
   function stratOn(p) {
     const m = CFG.stratagems;
     return Array.isArray(m) ? !!m[p] : !!m;
+  }
+  function standoffOn(p) {
+    const m = CFG.standoff;
+    return Array.isArray(m) ? !!m[p] : !!m;
+  }
+
+  /* ==================================================================
+     H6 — STANDOFF MEASURED FROM WHERE THE ENEMY CAN GET TO
+     ------------------------------------------------------------------
+     posScore already charges a shooting unit for standing where it can be
+     charged, but it measures from where the enemy IS: anything more than
+     12" away costs nothing. A charge is declared after a move. A unit with
+     Move 8 that stands 19" off is 11" away when it declares, and a unit 13"
+     off is 5" away and all but certain to arrive.
+
+     Measured on the published boards, Chop against the Iron Hands gunline,
+     12 games, at the start of each of Chop's Movement phases: 31% of the
+     gunline's units stood inside 12" of a melee unit in round 1, and 84%
+     stood inside that unit's Move + 12". The existing term saw the first
+     number and was blind to the second. Every one of those games had a
+     charge land in round 1.
+
+     So: the distance a charge has to cover is the gap LESS the charger's
+     Move and LESS engagement range, and the odds are the 2D6 tail on what
+     is left. The same quantity is used when setting up -- a gun unit is
+     paid for depth, and charged for standing inside the first-turn reach
+     of an enemy melee unit that is already on the table.
+
+     Per seat and default OFF, like H1 and H2, until a duel says otherwise. */
+  const TWO_D6 = [1, 1, 1, 35 / 36, 33 / 36, 30 / 36, 26 / 36, 21 / 36, 15 / 36, 10 / 36, 6 / 36, 3 / 36, 1 / 36];
+  /** Chance a charge from `gap` inches away arrives next turn, for a charger with Move `m`. */
+  function reachOdds(gap, m) {
+    const ER = (typeof Game !== 'undefined' && Game.ENGAGEMENT_RANGE) || 2;
+    const need = Math.ceil(gap - m - ER);
+    return need <= 2 ? 1 : need > 12 ? 0 : TWO_D6[need];
+  }
+  /** Inches from a point to a zone's boundary; 0 inside it. Coarse on purpose: it ranks set-up spots. */
+  function zoneGap(g, x, y, z) {
+    if (!z || z.length < 3) return 0;
+    let best = Infinity;
+    for (let k = 0; k < z.length; k++) {
+      const a = z[k], b = z[(k + 1) % z.length];
+      const dx = b.x - a.x, dy = b.y - a.y, L = dx * dx + dy * dy || 1;
+      const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / L));
+      const d = Math.hypot(x - (a.x + dx * t), y - (a.y + dy * t));
+      if (d < best) best = d;
+    }
+    return best;
   }
 
   /* ==================================================================
@@ -522,12 +613,19 @@ const AI = (() => {
            and outgoing fire but had no notion of being chargeable, which handed
            melee armies a win rate they had not earned. The same 2D6 odds curve
            the melee branch uses above is applied here as a cost. */
+        const far = standoffOn(p);
         for (const e of T.foes) {
-          const gp = g.gap(u, e);
-          if (gp > 12) continue;
           const dm = look(T.incomingMelee, e, u);
           if (!dm) continue;
-          const odds = gp <= 5 ? 1 : gp <= 7 ? 0.7 : gp <= 9 ? 0.35 : 0.12;
+          const gp = g.gap(u, e);
+          let odds;
+          if (far) {
+            odds = reachOdds(gp, e.def.m || 6);       // H6: it moves, then it charges
+            if (!odds) continue;
+          } else {
+            if (gp > 12) continue;
+            odds = gp <= 5 ? 1 : gp <= 7 ? 0.7 : gp <= 9 ? 0.35 : 0.12;
+          }
           s -= Math.min(dm / Math.max(1, remainingWounds(u)), 1) * killValue(g, u) * odds * 0.75;
         }
       }
@@ -823,6 +921,7 @@ const AI = (() => {
     let guard = 0;
     while (guard++ < 200) {
       if (g.fightStepOver() || !sides.includes(g.fightTurn)) break;
+      DECIDER = g.fightTurn;
       const able = g.units.filter(u => !u.dead && owns(u) && g.canFightNow(u));
       if (!able.length) {
         // nothing to select: pass if the rules allow it, else let normalise move on
@@ -871,6 +970,16 @@ const AI = (() => {
       // forward units push toward the middle, gunlines hang back
       const toCentre = Math.hypot(x - cx, y - cy);
       s += forward ? -toCentre * 0.12 : toCentre * 0.05;
+      if (!forward && standoffOn(p)) {
+        /* H6. Depth is paid for directly, because at set-up most of the enemy is not on the
+           table yet and the only thing known about it is which zone it will start in. What
+           IS on the table is charged for at its first-turn reach. */
+        s += Math.min(30, zoneGap(g, x, y, g.zones[1 - p])) * 0.25;
+        for (const e of g.live(1 - p)) {
+          if (!isMeleeUnit(g, e)) continue;
+          s -= 6 * reachOdds(g.gap(u, e), e.def.m || 6);
+        }
+      }
       if (g.areasContaining(u, false).length) s += 2.5;      // cover / obscuring
       // spacing: crowding wastes board control and invites blast
       for (const o of g.live(p)) {
@@ -891,6 +1000,7 @@ const AI = (() => {
    */
   function deployOne(g, u) {
     const p = u.owner, z = g.zones[p];
+    DECIDER = p;
     const xs = z.map(q => q.x), ys = z.map(q => q.y);
     const x0 = Math.min(...xs), x1 = Math.max(...xs);
     const y0 = Math.min(...ys), y1 = Math.max(...ys);
@@ -967,7 +1077,7 @@ const AI = (() => {
      TURNING THIS ON MOVES THE BASELINE. Any batch number taken before
      2026-09-11 was measured against an opponent that spent no CP at all. */
   const CFG = { reserveShare: 0.33, missionAware: false, focusFire: false,
-                stratagems: true };
+                stratagems: true, standoff: false, modelCap: false };
 
   /**
    * 20.01 / 24.09 — decide what to hold back, before anything is deployed.
@@ -1143,7 +1253,8 @@ const AI = (() => {
        player at all, the other policy has not moved yet when this runs; that
        path is not what tools/duel.js exercises and the timing there is a
        known approximation. */
-    const react = () => { for (const s of mine) if (s !== p) takeReactions(g, s); };
+    const react = () => { for (const s of mine) if (s !== p) { DECIDER = s; takeReactions(g, s); } DECIDER = p; };
+    DECIDER = p;
     if (g.phase === 'fight') { takeStratagems(g, p); takeFight(g, mine); return; }
     if (!mine.includes(p)) { react(); return; }
     // 20.04 — reserves arrive in the Movement phase, before anything else moves
@@ -1208,7 +1319,8 @@ const AI = (() => {
            takeDisembark, chooseReserves, takeReserves, placeScore, chooseFormation,
            CFG, candidates,
            damage, weaponDamage, threat, killValue, objWeight, posScore,
-           buildTables, remainingWounds, avgDice, woundOn, reach, isMeleeUnit };
+           buildTables, remainingWounds, avgDice, woundOn, reach, isMeleeUnit,
+           avgCapped, reachOdds, zoneGap };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = AI;
