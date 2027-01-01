@@ -540,6 +540,14 @@ const AI = (() => {
     return reach(u) <= 12;
   };
 
+  /* Share of a's models that can see b (04.02): all or none under the centre
+     ray, a fraction under Game.SIGHT = 'models', where a squad with two models
+     round a corner fires two models' worth. The capped form is used here
+     because posScore asks it of every square against every enemy. */
+  const sightModels = () => typeof Game !== 'undefined' && Game.SIGHT === 'models';
+  const seeShare = (g, a, b) => (sightModels() && g.sightShare) ? g.sightShare(a, b, false)
+                                                                : (g.hasLos(a, b) ? 1 : 0);
+
   /* ----------------------------------------------------------- movement */
   /**
    * Score a hypothetical position. The unit is moved there, the engine's own
@@ -577,8 +585,9 @@ const AI = (() => {
         const dm = look(T.shoot, u, e);
         if (!dm) continue;
         if (g.gap(u, e) > reach(u)) continue;
-        if (!g.hasLos(u, e)) continue;
-        s += Math.min(dm / Math.max(1, remainingWounds(e)), 1) * killValue(g, e) * 0.55;
+        const see = seeShare(g, u, e);
+        if (!see) continue;
+        s += Math.min(dm * see / Math.max(1, remainingWounds(e)), 1) * killValue(g, e) * 0.55;
       }
 
       // what can shoot us. Weighted below our own output: this AI should be
@@ -587,8 +596,9 @@ const AI = (() => {
         const dm = look(T.incoming, e, u);
         if (!dm) continue;
         if (g.gap(e, u) > reach(e)) continue;
-        if (!g.hasLos(e, u)) continue;
-        let taken = Math.min(dm / Math.max(1, remainingWounds(u)), 1) * killValue(g, u) * 0.42;
+        const seen = seeShare(g, e, u);
+        if (!seen) continue;
+        let taken = Math.min(dm * seen / Math.max(1, remainingWounds(u)), 1) * killValue(g, u) * 0.42;
         // the fast single-ray form: this runs for every candidate position
         // against every enemy, and the exact per-model test would multiply the
         // search cost by the model count for a heuristic
@@ -833,7 +843,10 @@ const AI = (() => {
           seen.get(t).push(w);
         }
         for (const [t, ws] of seen) {
-          const dm = damage(g, u, t, ws, false);
+          let dm = damage(g, u, t, ws, false);
+          // 04.02 — under model-to-model sight only the models that can see it fire
+          const share = (ty !== 'indirect' && sightModels()) ? g.sightShare(u, t, true) : 1;
+          dm *= share;
           const rw = Math.max(1, remainingWounds(t));
           const prior = committed ? (committed.get(t.uid) || 0) : 0;
           // cap the fraction at 1 so a unit does not chase an already-doomed target
@@ -845,7 +858,7 @@ const AI = (() => {
           if (ty === 'indirect') v *= 0.5;          // hits on 6 unless spotted
           // finishing a unit off is worth more than spreading damage around
           if (prior + dm >= rw && prior < rw) v *= 1.25;
-          if (!best || v > best.v) best = { v, t, ws, ty };
+          if (!best || v > best.v) best = { v, t, ws, ty, share };
         }
       }
       if (best && best.v > 0) {
@@ -857,7 +870,7 @@ const AI = (() => {
            remainingWounds() by then, so counting both would double-count. */
         if (committed)
           committed.set(best.t.uid, (committed.get(best.t.uid) || 0) +
-                                    damage(g, u, best.t, best.ws, false));
+                                    damage(g, u, best.t, best.ws, false) * best.share);
         g.resolveAttacks(u, best.t, best.ws, false);
         u.shot = true;
       }

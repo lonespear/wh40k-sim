@@ -181,7 +181,7 @@ difference at 95%** — is what stopped an earlier constant from being tuned on 
 | | |
 |---|---|
 | **Conformance ledger** | `docs/ENGINE_DELTA_11E.md` — every rule by its printed number, with its implementation state. Closing an item means finding a caller, not passing a test |
-| **Test suites** | **45 headless suites**, seeded, no dependencies. `npm test`, or `npm run test:fast` to skip the three long game-playing soaks. One of them (`uirun`) boots the real `index.html` through a dependency-free DOM shim and plays a whole battle through the UI |
+| **Test suites** | **46 headless suites**, seeded, no dependencies. `npm test`, or `npm run test:fast` to skip the three long game-playing soaks. One of them (`uirun`) boots the real `index.html` through a dependency-free DOM shim and plays a whole battle through the UI |
 | **Replay determinism** | A transcript stores the seed and the action stream, not observations. Replaying it must reproduce the game exactly: **0 desyncs across 1,535 actions in six recordings**, two of them human games, with the replayed final state identical to the recorded one, positions to four decimals (`tests/recrun.js`, `node tools/build_demos.js --report`) |
 | **Reachability audit** | Five rules were implemented, tested and callable by **no driver** — reserves/infiltrate, transports, objective actions, surge moves, and strategic reserves in the UI. "Implemented and tested" is not "reachable"; see `docs/USER_GUIDE.md` |
 | **Roster audit** | `node tools/audit_rosters.js` builds every cached tournament list and compares it against what the roster declares: **0 of 9,190 models missing across 179 lists**, exits non-zero on any shortfall. It was written after a suspicious result exposed the importer building most squads at minimum size — 64% of models missing, unevenly by faction, and invisible in the points total because points are read from the roster text rather than recomputed |
@@ -344,6 +344,9 @@ tools/archetype.js             SUPERSEDED by rank_lists.js — one list per fact
 tools/rank_lists.js            round-robin list tournament: Bradley-Terry + list-cluster bootstrap
 tools/duel.js                  two AI policies in one game, seats swapped, Wilson intervals
 tools/reserve_census.js        asks the ENGINE how many units can Deep Strike / Scout / Infiltrate
+tools/matchup.js               one named army against others from an armies file, seats swapped;
+                               --strip approx|fx removes encoded rules, --sight models asks the
+                               engine for sight between models (06.01, 13.10) instead of centres
 tools/diagnose.js              one pairing, instrumented: sight lines, damage potential against damage
                                dealt, calibration of the AI's estimate, where charges start
 tools/paired.py                two matchup.js --dump files on the same seeds, compared game for game
@@ -354,7 +357,7 @@ tools/extract_rules.py         core rules PDF -> data/rules_core.json
 tools/extract_stratagems.py    faction pack PDFs -> data/stratagems.json (REFERENCE only)
 tools/fetch_missions.py        primary mission cards and terrain layouts -> data/missions/
 
-tests/                    45 headless suites — see tests/README.md
+tests/                    46 headless suites — see tests/README.md
                           uirun boots the real index.html and plays a whole battle through
                           the UI; _dom.js is a dependency-free DOM, _page.js the loader
 layouts/PROVENANCE.md     WHICH terrain cards the 20 transcriptions describe — read before

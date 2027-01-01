@@ -1248,6 +1248,9 @@ class Game {
 
     if (this.isHidden(b) && this.gap(a, b) > Game.DETECTION_RANGE) return false;
 
+    // 06.01 / 13.10 between MODELS rather than between unit centres — opt-in, see below
+    if (Game.SIGHT === 'models') return this.sightCount(a, b, false) > 0;
+
     for (const area of this.areas) {
       if (!this.isObscuring(area)) continue;
       const poly = this.areaPoly(area);
@@ -1263,6 +1266,178 @@ class Game {
       if (segCrossesPoly(a, b, poly)) return false;
     }
     return true;
+  }
+
+  /* =====================================================================
+     SIGHT BETWEEN MODELS — 06.01, 04.02, 13.10.   Game.SIGHT = 'models'
+     ---------------------------------------------------------------------
+     hasLos above draws ONE line, unit centre to unit centre. The sourced text
+     asks a different question three times over:
+
+       06.01  line of sight runs "from any part of that model to any part of
+              the model being observed" — models, and any part of them;
+       13.10  two models are unseen only "if EVERY line of sight drawn between"
+              them crosses an obscuring area — one clear line is enough;
+       04.02  a target must be visible "to the model that has that weapon" —
+              so the models that cannot see do not shoot.
+
+     The centre ray errs almost entirely one way: it denies a great many
+     sight lines the rules allow. A ten-model squad with three models round the corner of
+     a ruin sees nothing; a Knight with its base centre behind a wall and half
+     its hull in the open cannot be shot. On the 20 published boards the centre
+     ray connects 15% of (gun unit, enemy in range) pairs; the rule below
+     connects 38% of the same pairs (docs/GLIDEPATH.md, 2027-01-01, later).
+
+     WHAT THIS DOES. Each unit gets SIGHT POINTS — its derived model positions
+     (modelPoints), or for a single large model its centre and eight points of
+     its footprint, which is the "any part of that model" half that one point
+     per model cannot say. A unit is visible if any sight point of one has a
+     clear line to any sight point of the other; the exemption for an area a
+     model stands in is applied per point, as 13.10 words it. sightShare is the
+     fraction of the firer's models that have such a line, and attackCount
+     scales the bearers of a ranged weapon by it, which is 04.02.
+
+     WHAT IT DOES NOT DO. Model bases have no width here (a 32mm base is 0.6"
+     from centre to edge), other units do not block sight (they barely do in
+     the rules: a 1mm line between any two parts nearly always exists), Hidden
+     (13.09) is still asked of the unit, and Solid (13.11) is still "a dense
+     feature blocks at every height", exactly as above.
+
+     OFF BY DEFAULT, because every recorded game and every number in
+     GLIDEPATH was produced with the centre ray and a different sight rule is
+     a different game. It is a static, not a game option: a recording and a
+     save do not carry it yet, so it is for the headless tools
+     (`--sight models` on tools/matchup.js and tools/diagnose.js) until they
+     do. What it does to results is in GLIDEPATH, 2027-01-01 (later).
+     ===================================================================== */
+  static SIGHT = 'centre';        // 'centre' | 'models'
+  static SIGHT_CAP = 9;           // sight points per unit when asking "can it see at all"
+
+  /** Everything that stops a line: obscuring areas and dense features, boxed. */
+  sightBlockers() {
+    const F = this.features;
+    if (this._sb && this._sbFor === F) return this._sb;
+    const out = [];
+    const add = (poly, kind) => {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const p of poly) {
+        if (p.x < x0) x0 = p.x; if (p.x > x1) x1 = p.x;
+        if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y;
+      }
+      out.push({ poly, kind, x0, y0, x1, y1 });
+    };
+    for (const a of this.areas) if (this.isObscuring(a)) add(this.areaPoly(a), 'area');   // 13.10
+    for (const f of F) if (f.cat === 'dense') add(rectPoly(f), 'dense');                  // 13.11
+    this._sbFor = F; this._sb = out;
+    return out;
+  }
+
+  /**
+   * The points a unit sees and is seen from. `full` returns every derived model
+   * position (for 04.02, which counts models); otherwise at most SIGHT_CAP of
+   * them — the ends and middle of the front, middle and rear ranks, which are
+   * the models that see round a corner first.
+   *
+   * Each point carries `in`: the blockers it stands inside, which 13.10 and
+   * 13.11 both exempt. Cached against position, footprint and model count, the
+   * same key modelPoints uses, because the AI asks this of every candidate
+   * position against every enemy.
+   */
+  sightPoints(u, full) {
+    const n = Math.max(1, u.models | 0);
+    const B = this.sightBlockers();
+    const sized = u.radius != null || u.hw != null;
+    const key = sized ? `${u.x.toFixed(3)},${u.y.toFixed(3)},${this.fpKey(u)},${n}` : null;
+    const slot = full ? '_spF' : '_spC';
+    const hit = u[slot];
+    if (hit && key && hit.key === key && hit.for === B) return hit.pts;
+
+    let pts;
+    if (!sized) {
+      pts = [{ x: u.x, y: u.y }];                       // a bare point: tests, tools
+    } else if (n === 1) {
+      /* One model, so "any part of that model" is its whole footprint. The
+         edge midpoints sit on the box; the diagonals are pulled in to 0.7 so
+         they stay inside a round base of the same area (0.7·√2·0.886r = 0.88r). */
+      const f = this.fpAt(u);
+      const c = Math.cos(f.facing || 0), s = Math.sin(f.facing || 0);
+      const at = (lx, ly) => ({ x: f.x + lx * c - ly * s, y: f.y + lx * s + ly * c });
+      const hw = f.hw || 0, hh = f.hh || 0, k = 0.7;
+      pts = [at(0, 0), at(hw, 0), at(-hw, 0), at(0, hh), at(0, -hh),
+             at(hw * k, hh * k), at(-hw * k, hh * k), at(hw * k, -hh * k), at(-hw * k, -hh * k)];
+    } else {
+      const all = this.modelPoints(u);
+      if (full || all.length <= Game.SIGHT_CAP) pts = all.map(p => ({ x: p.x, y: p.y }));
+      else {
+        /* modelPoints lays ranks out in order, `cols` to a rank with a short
+           last one. Take first / middle / last of the first, middle and last
+           ranks. */
+        const f = this.fpAt(u);
+        const cols = Math.max(1, Math.round(Math.sqrt(n * (f.hw / (f.hh || 1e-6)))));
+        const rows = Math.max(1, Math.ceil(n / cols));
+        const pick = new Set();
+        for (const r of [0, rows >> 1, rows - 1]) {
+          const start = r * cols, len = Math.min(cols, n - start);
+          if (len <= 0) continue;
+          pick.add(start); pick.add(start + (len >> 1)); pick.add(start + len - 1);
+        }
+        pts = [...pick].sort((i, j) => i - j).map(i => ({ x: all[i].x, y: all[i].y }));
+      }
+    }
+    for (const p of pts) {
+      p.in = null;
+      for (let i = 0; i < B.length; i++) {
+        const b = B[i];
+        if (p.x < b.x0 || p.x > b.x1 || p.y < b.y0 || p.y > b.y1) continue;
+        if (pointInPoly(p, b.poly)) (p.in || (p.in = [])).push(i);
+      }
+    }
+    if (key) u[slot] = { key, for: B, pts };
+    return pts;
+  }
+
+  /** One line between two sight points: clear unless it crosses a blocker neither stands in. */
+  sightClear(p, q, B) {
+    const x0 = p.x < q.x ? p.x : q.x, x1 = p.x < q.x ? q.x : p.x;
+    const y0 = p.y < q.y ? p.y : q.y, y1 = p.y < q.y ? q.y : p.y;
+    for (let i = 0; i < B.length; i++) {
+      const b = B[i];
+      if (b.x1 < x0 || b.x0 > x1 || b.y1 < y0 || b.y0 > y1) continue;
+      if ((p.in && p.in.includes(i)) || (q.in && q.in.includes(i))) continue;
+      if (segCrossesPoly(p, q, b.poly)) return false;
+    }
+    return true;
+  }
+
+  /**
+   * How many of a's sight points have a clear line to any of b's.
+   * `full` asks every model of a rather than the capped set. `every` counts
+   * them all; without it the answer stops at the first, which is all "is it
+   * visible" needs.
+   */
+  sightCount(a, b, full, every) {
+    const B = this.sightBlockers();
+    const P = this.sightPoints(a, full), Q = this.sightPoints(b, false);
+    let n = 0;
+    for (const p of P) {
+      for (const q of Q) if (this.sightClear(p, q, B)) { n++; break; }
+      if (n && !every) return n;
+    }
+    return n;
+  }
+
+  /**
+   * 04.02 — the share of a's models that can see b, 0 to 1. Under the centre
+   * ray this is all of them or none, which is what the engine has always done.
+   * `full` asks every model; the AI passes false and settles for the capped set,
+   * since it asks for every square it considers standing on.
+   */
+  sightShare(a, b, full) {
+    if (Game.SIGHT !== 'models') return this.hasLos(a, b) ? 1 : 0;
+    if (this.isHidden(b) && this.gap(a, b) > Game.DETECTION_RANGE) return 0;   // 13.09
+    if (Math.max(1, a.models | 0) === 1) return this.sightCount(a, b, false) > 0 ? 1 : 0;
+    const P = this.sightPoints(a, !!full);
+    return this.sightCount(a, b, !!full, true) / P.length;
   }
 
   /**
@@ -4072,8 +4247,14 @@ class Game {
     return Math.max(1, Math.floor(u.models / 5));      // special / heavy weapons
   }
 
-  attackCount(u, w, target) {
-    const n = this.bearers(u, w);
+  attackCount(u, w, target, share) {
+    let n = this.bearers(u, w);
+    /* 04.02 — "visible to the model that has that weapon". `share` is the
+       fraction of the unit's models with a line to the target (sightShare); it
+       is only ever passed under Game.SIGHT = 'models'. Which model carries
+       which weapon is not tracked, so the bearers are scaled in proportion,
+       and a unit that can see at all always fires at least one. */
+    if (share > 0 && share < 1) n = Math.max(1, Math.round(n * share));
     let bonus = 0;
     if (hasKw(w, 'Rapid Fire') && this.gap(u, target) <= w.rng / 2) bonus += kwVal(w, 'Rapid Fire');
     // 11e prints [BLAST X]: X attacks per five models. Plain [BLAST] is X = 1.
@@ -4111,6 +4292,9 @@ class Game {
     const cover = !isMelee && (this.hasCover(att, tgt) ||
       (indirectShoot && weapons.some(w => hasKw(w, 'Indirect Fire'))));
 
+    // 04.02 under Game.SIGHT = 'models': only the models that can see the target fire
+    const share = (!isMelee && !indirectShoot && Game.SIGHT === 'models') ? this.sightShare(att, tgt, true) : null;
+
     for (const w of weapons) {
       // 24 [ONE SHOT] — this weapon may only be used once per battle.
       if (hasKw(w, 'One Shot')) {
@@ -4122,11 +4306,12 @@ class Game {
       const anti = antiSpec(w);
 
       /* --- attacks --- */
-      const ac = this.attackCount(att, w, tgt);
+      const ac = this.attackCount(att, w, tgt, share);
       // 04.02 — a melee weapon split across targets brings only its share here
       if (opts.attacks != null) ac.total = opts.attacks;
       if (!ac.total) continue;
       blk.note.push(`${ac.bearers} model${ac.bearers === 1 ? '' : 's'} × A${ac.perModel} = ${ac.total} attacks`);
+      if (share > 0 && share < 1) blk.note.push(`${Math.round(share * 100)}% of the unit's models can see the target (04.02)`);
 
       /* --- hits --- */
       let hits = 0, critHits = 0, autoWounds = 0;

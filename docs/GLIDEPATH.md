@@ -1970,3 +1970,150 @@ modelCap --games 600` is the run that decides it. It is the better estimate eith
 
 One gap in the cards: none of the 20 is Purge the Foe against Purge the Foe, which is the pairing
 for four of these five opponents. Batch runs cycle all 20.
+
+## Addendum, 2027-01-01 (later) — the sight rule was wrong, the fix is worth more than any AI change here, and H7 is null on the corpus
+
+The whole local repository arrived the same afternoon: `data/rules_core.json`, the compendium and the
+cached corpus. That closed the three things the entry above could not do. With the compendium in
+place all 42 suites of `npm run test:fast` pass (the four that failed this morning needed it); with
+`tests/sightrun.js` it is 43.
+
+### 1. What the text says about sight, and what `hasLos` does
+
+Read against `data/rules_core.json`:
+
+- **06.01** draws line of sight between **models**, from any part of one to any part of the other.
+- **13.10** makes two models unseen only if **every** line between them crosses an obscuring area
+  that neither stands in. One clear line is enough.
+- **04.02** requires a target to be visible **to the model that has the weapon**. Models that
+  cannot see do not shoot.
+- **13.09** (Hidden) and **13.11** (Solid) are read correctly as far as they go. Two small gaps, not
+  touched here: Hidden is asked of the whole unit (`whollyInArea`) where the text asks it of each
+  model, and Solid blocks at every height where the text stops at 3" from the ground, so a unit on
+  a deck sees less through a ruin than the rules allow.
+
+`hasLos` draws one line, unit centre to unit centre, and a unit that can see fires every model.
+That is wrong against 06.01, 13.10 and 04.02 at once, and almost always in the same direction: it
+denies sight the rules allow.
+
+### 2. `Game.SIGHT = 'models'`, off by default
+
+`js/engine.js`. Each unit gets sight points: its derived model positions (`modelPoints`), or for a
+single large model its centre and eight points of its footprint, all inside its base. A unit is
+visible if any point of one has a clear line to any point of the other, with 13.10's exemption
+applied per point. `sightShare` is the fraction of the firer's models that have such a line;
+`attackCount` scales a ranged weapon's bearers by it and the attack log says so. The AI reads the
+same share in `posScore` and when it picks a target, so it does not think a squad with one model
+round a corner fires ten.
+
+Not modelled: the width of an infantry base (0.6"), other units blocking sight, and the two gaps in
+section 1. It is a static, not a game option, because a recording and a save do not carry it yet;
+it is for the headless tools (`--sight models` on `matchup.js` and `diagnose.js`) until they do.
+With the switch off `tools/matchup.js` prints byte-identical output to the commit before.
+`tests/sightrun.js` (38 assertions) works the geometry on a hand-built table.
+
+On the same 3,362 (gun unit, enemy in range) pairs as this morning: the centre ray sees **15%**, six
+single rays between model positions 24%, and the rule as built **38%**. The step from 24 to 38 is
+mostly "any part of that model" for vehicles and monsters.
+
+Iron Hands with special rules stripped, 12 games, expected wounds per shooting phase:
+
+| round | in range | in sight, centre | dealt, centre | in sight, models | dealt, models |
+|---|---|---|---|---|---|
+| 1 | 67.7 | 37.3 | 16.3 | 61.7 | 24.1 |
+| 2 | 83.5 | 30.6 | 15.4 | 62.6 | 26.2 |
+| 3 | 56.9 | 29.5 | 11.7 | 42.6 | 19.7 |
+
+("In range" is from the centre-ray games; it was 72.0, 78.6, 52.8 in the model-sight games.)
+
+**A correction to the entry above.** Its table in section 2 printed 65.7 / 33.6 / 14.3, 81.8 / 24.2 /
+12.5 and 51.8 / 27.2 / 11.8 for this pairing. Those three rows do not reproduce. The committed
+`tools/diagnose.js` gives the centre columns here on the same seed, with this morning's data and
+with today's, and so does the scratch script it was written from; the 15%, the 24% and the
+calibration table reproduce exactly. Where the printed rows came from could not be traced. The
+reading is unchanged: about half of what is in range is in sight, and about a fifth is dealt.
+
+### 3. What it does to results
+
+Chop against each list, 60 games, seed 11, the 20 published cards, the same seeds under both rules.
+Win rate over decisive games with a Wilson interval; the last column is the paired shift in VP
+margin toward the opponent.
+
+**All rules as encoded**
+
+| Chop against | centre ray | models | opponent's VP margin, paired |
+|---|---|---|---|
+| Iron Hands | 60-0, 100% | 53-7, **88% [78, 94]** | +14.2 [+7.2, +21.2] |
+| Imperial Knights | 58-1, 98% | 53-7, **88% [78, 94]** | +20.3 [+12.6, +28.0] |
+| Orks | 60-0, 100% | 53-7, **88% [78, 94]** | +17.9 [+11.0, +24.8] |
+| Custodes | 58-2, 97% | 58-2, 97% [89, 99] | +9.3 [+1.7, +16.9] |
+| World Eaters | 21-39, 35% | 26-33, 44% [32, 57] | -5.9 [-16.1, +4.2] |
+
+**`--strip approx`** (no effect that is applied under a stated simplification)
+
+| Chop against | centre ray | models | opponent's VP margin, paired |
+|---|---|---|---|
+| Iron Hands | 51-9, 85% | 40-20, **67% [54, 77]** | +12.3 [+4.0, +20.6] |
+| Imperial Knights | 46-13, 78% | 31-29, **52% [39, 64]** | +16.3 [+7.8, +24.7] |
+| Orks | 48-9, 84% | 34-21, **62% [49, 73]** | +15.8 [+8.0, +23.6] |
+| Custodes | 45-14, 76% | 43-16, 73% [60, 83] | +0.2 [-12.3, +12.7] |
+| World Eaters | 22-38, 37% | 27-33, 45% [33, 58] | -5.1 [-18.0, +7.9] |
+
+**`--strip fx`** (core rules and weapon profiles only)
+
+| Chop against | centre ray | models | opponent's VP margin, paired |
+|---|---|---|---|
+| Iron Hands | 48-11, 81% | 40-20, **67% [54, 77]** | +11.6 [+3.9, +19.3] |
+| Imperial Knights | 31-29, 52% | 26-33, 44% [32, 57] | +7.5 [+0.1, +15.0] |
+| Orks | 47-13, 78% | 46-12, 79% [67, 88] | +3.4 [-3.8, +10.6] |
+| Custodes | 40-20, 67% | 41-18, 69% [57, 80] | -5.4 [-16.1, +5.3] |
+| World Eaters | 22-37, 37% | 31-29, 52% [39, 64] | -7.3 [-17.3, +2.8] |
+
+Pooled over the four opponents that are not World Eaters, 240 games a cell:
+
+| | centre ray | models |
+|---|---|---|
+| all rules | 98.7% [96, 100] | 90.4% [86, 94] |
+| `--strip approx` | 80.9% [75, 85] | **63.2% [57, 69]** |
+| `--strip fx` | 69.5% [63, 75] | 64.8% [59, 71] |
+
+(The all-rules centre column is this morning's, re-run on the repository's own built data: the same
+five scores.)
+
+Three readings.
+
+1. **The sight rule is worth about 10 points of win rate against the three armies that shoot with
+   all rules on, and 18 to 26 with the simplified army rules off.** The paired VP margins separate
+   from zero for Iron Hands, Knights and Orks under every rule set but one (Orks with
+   `--strip fx`). Against Custodes, who fight, the win rate does not move. That is the size H6 and
+   H7 were looking for and did not find: it was in the engine.
+2. **The two causes stack.** Neither fix alone brings Chop below 80% against these four; together
+   they bring it to 63%, and the pairings spread out the way pairings do (52% into Knights, 73% into
+   Custodes) instead of all reading 100.
+3. **It is still not a forecast.** `--strip approx` leaves Chop with no Blessings of Khorne at all
+   and leaves every opponent without its army rule, and the AI on both sides is the same greedy one.
+   63% is what is left when the two known distortions are removed, not what Chop does at a table.
+
+### 4. H7 on the corpus: null
+
+`node tools/duel.js --heur modelCap --games 600 --workers 2`, eight corpus lists, the 20 cards, real
+primaries for all eight:
+
+| | W-L-D | win rate, decisive | total VP differential |
+|---|---|---|---|
+| H7 `modelCap` | 304-286-10 | 51.5% [47.5, 55.5] | -0.38 [-3.76, +3.00] |
+| A/A control (`--heur off`) | 305-292-3 | 51.1% [47.1, 55.1] | +0.49 [-2.88, +3.85] |
+
+H7 is not separated from the baseline and sits on top of the A/A control. **It stays off.** It is
+the better estimate and it does not make the AI win, which is the 2026-09-11 pattern a fourth time.
+(H6 was not duelled: the paired run above already said it survives and does not score.)
+
+### What this says to do next
+
+1. **Make the sight rule a game option** carried by the recording and the save, then decide whether
+   it becomes the default. Every number in this file was measured under the centre ray, so the
+   default is a decision about the ledger, not only about the engine.
+2. **The army rules, as written.** `data/pdf/` holds the faction packs, so Blessings of Khorne and
+   each opponent's army rule can be encoded from the source instead of stripped. Each
+   needs state the effects table does not have (a roll each round, a target chosen each turn).
+3. The policy, after both. The gains are still in what the AI does not do at all.
