@@ -58,8 +58,13 @@ const mk = f => ({ name: f, faction: f,
    replaces it — four overruns and sixteen stratagems, so the tape now exercises
    the ctx-carrying stratagem path as well, which is the thing that broke when
    stratagems became reachable. A fixture that has to be rechosen twice for two
-   different reasons is a fixture that is doing its job. */
-const CFG = { seed: 3025, missionId: 'linchpin', deployId: 'crucible', layoutId: 'l4' };
+   different reasons is a fixture that is doing its job.
+
+   A third time, 2026-12-31: datasheet abilities are now read off their wording and
+   applied (FX in js/engine.js), so built-in datasheets with a re-roll or a modifier
+   roll different dice, and seed 3025 no longer produces an overrun. Seed 3027 is the
+   next one after it that does, with every other assertion here still passing. */
+const CFG = { seed: 3027, missionId: 'linchpin', deployId: 'crucible', layoutId: 'l4' };
 
 function recordGame() {
   const g = new Game({ size: 2000, rounds: 5, seed: CFG.seed,

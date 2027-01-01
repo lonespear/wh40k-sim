@@ -148,7 +148,9 @@ const AI = (() => {
   /** Expected damage from a whole loadout. */
   function damage(g, att, tgt, weapons, melee) {
     let t = 0;
-    for (const w of weapons) t += weaponDamage(g, att, tgt, w, melee);
+    const vs = (typeof Game !== 'undefined' && Game.weaponVs) ? Game.weaponVs : (w => w);
+    const fx = (g && g.fxWeapon) ? (w => g.fxWeapon(att, tgt, w, melee)) : (w => w);   // S, AP and granted abilities
+    for (const w of weapons) t += weaponDamage(g, att, tgt, fx(vs(w, tgt)), melee);
     return t;
   }
 
@@ -417,16 +419,16 @@ const AI = (() => {
     const shoot = new Map(), melee = new Map(), incoming = new Map(), incomingMelee = new Map();
     for (const u of mine) {
       const rw = (u.def.weapons || []).filter(w => w.type === 'R');
-      const mw = g.meleeLoadout(u, null);
       for (const t of foes) {
+        const mw = g.meleeLoadout(u, null, t);        // strike or sweep depends on the target
         shoot.set(u.uid + '>' + t.uid, damage(g, u, t, rw, false));
         melee.set(u.uid + '>' + t.uid, damage(g, u, t, mw, true));
       }
     }
     for (const e of foes) {
       const rw = (e.def.weapons || []).filter(w => w.type === 'R');
-      const mw = g.meleeLoadout(e, null);
       for (const t of mine) {
+        const mw = g.meleeLoadout(e, null, t);
         incoming.set(e.uid + '>' + t.uid, damage(g, e, t, rw, false));
         incomingMelee.set(e.uid + '>' + t.uid, damage(g, e, t, mw, true));
       }

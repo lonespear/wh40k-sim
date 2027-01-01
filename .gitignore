@@ -36,3 +36,7 @@ layouts/*.layout
 # they stay local. `tools/build_missions.py` reads them to build data/missions/.
 missions/primary/*.mission
 missions/secondary/*.mission
+
+# Armies built outside the compendium (tools/matchup.js, tools/fx_report.js read them).
+# Datasheet profiles and rules text are third-party content, so they stay local like the rest of data/.
+data/chop/

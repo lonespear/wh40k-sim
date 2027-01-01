@@ -127,7 +127,13 @@ const ENV = (() => {
     if (g.phase === 'fight') {
       for (const u of g.units) {
         if (u.owner !== me || !g.canFightNow(u)) continue;
-        for (const t of g.engagedWith(u)) acts.push({ kind: 'fight', uid: u.uid, target: t.uid });
+        const foes = g.engagedWith(u);
+        /* Eligible to fight with nobody in reach (its target died, or it charged
+           and the enemy fell back out). js/ai.js spends that activation with
+           markFought(); without the same option here the learner could only pass,
+           the unit stayed pending, and the Fight phase never ended. */
+        if (!foes.length) { acts.push({ kind: 'skipFight', uid: u.uid }); continue; }
+        for (const t of foes) acts.push({ kind: 'fight', uid: u.uid, target: t.uid });
       }
       if (g.canPassFight(me)) acts.push({ kind: 'passFight' });
       if (!acts.length) acts.push({ kind: 'endPhase' });
@@ -349,6 +355,7 @@ const ENV = (() => {
         g.markFought(u);
         return null;
       }
+      case 'skipFight': { const u = by(a.uid); if (!u) return 'no unit'; g.markFought(u); return null; }
       case 'passFight': return g.passFight(me);
       case 'endPhase':  g.nextPhase(); return null;
       default:          return 'unknown action';

@@ -1,0 +1,97 @@
+#!/usr/bin/env node
+/*
+ * Play one named army against others, headless, seats swapped.
+ *
+ *   node tools/matchup.js --file data/chop/armies.json --a chop --b knights_freeblade --games 40
+ *   node tools/matchup.js --file data/chop/armies.json --a chop --games 40        chop against every other army in the file
+ *   node tools/matchup.js --a chop --games 40 --strip approx                      without the simplified army rules
+ *
+ * The armies file holds engine-format datasheets ("defs") and armies that name them, so this
+ * tool needs neither the compendium nor the cached tournament corpus. It is the path for a list
+ * that is not in the corpus (your own) and for data built outside tools/build_compendium.py.
+ *
+ * Each game gets its own seed; game i and i+1 are the same pairing with the seats swapped.
+ * Reported: win rate of --a with a Wilson interval, mean VP difference, and units left alive.
+ */
+const fs = require('fs'), path = require('path');
+const ROOT = path.resolve(__dirname, '..');
+const CTX = require('./engine_ctx.js');
+
+const A = { games: 20, seed: 1, rounds: 5, file: 'data/chop/armies.json', boards: 'published', primaries: 'card', verbose: false };
+for (let i = 2; i < process.argv.length; i++) {
+  const k = process.argv[i].replace(/^--/, '');
+  if (k === 'verbose') { A.verbose = true; continue; }
+  A[k] = process.argv[++i];
+}
+A.games = +A.games; A.seed = +A.seed; A.rounds = +A.rounds;
+
+const E = CTX.engine(['Game', 'FACTIONS', 'MISSIONS', 'DEPLOYMENTS', 'TERRAIN_LAYOUTS', 'AI', 'PRIMARY', 'SECONDARY'], ['data.js', 'engine.js', 'ai.js']);
+const { Game, FACTIONS, MISSIONS, DEPLOYMENTS, TERRAIN_LAYOUTS, AI } = E;
+const pack = JSON.parse(fs.readFileSync(path.join(ROOT, A.file), 'utf8'));
+/* Controls. --strip approx removes every effect that is applied under a stated simplification
+   (an army rule played as always on); --strip fx removes every read or encoded effect, which
+   leaves the core rules and the weapon profiles. Both apply to both armies. */
+if (A.strip === 'approx' || A.strip === 'fx') {
+  for (const d of pack.defs) {
+    d.fx = A.strip === 'fx' ? [] : (d.fx || []).filter(x => !x.approx);
+    d.abilities = (d.abilities || []).map(a => (A.strip === 'fx' && a.src !== 'Core') || a.approx ? Object.assign({}, a, { d: '' }) : a);
+  }
+}
+FACTIONS['CHOP:defs'] = pack.defs;
+/* Boards and primaries, as tools/rank_lists.js does it: the published layout cards when
+   data/missions/ holds them, and each player's own primary dealt from the two Force
+   Dispositions. On a clone without data/ both fall back, and the first line printed says so. */
+const BOARDS = CTX.boardSet(TERRAIN_LAYOUTS, A.boards);
+let dealt = 0;
+
+const wilson = (k, n) => {
+  if (!n) return [0, 0];
+  const z = 1.96, p = k / n, d = 1 + z * z / n, c = p + z * z / (2 * n), h = z * Math.sqrt(p * (1 - p) / n + z * z / (4 * n * n));
+  return [(c - h) / d, (c + h) / d];
+};
+const pct = x => (100 * x).toFixed(0).padStart(3) + '%';
+const mean = xs => xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : 0;
+
+function play(aKey, bKey) {
+  const a = pack.armies[aKey], b = pack.armies[bKey];
+  let win = 0, loss = 0, draw = 0, err = 0; const dVP = [], aliveA = [], aliveB = [], errs = {};
+  for (let i = 0; i < A.games; i++) {
+    const swap = i % 2 === 1, pair = i >> 1;
+    const armies = swap ? [b, a] : [a, b];
+    const seatA = swap ? 1 : 0;
+    const pp = A.primaries === 'card' ? CTX.primaryPair(E, armies[0].disposition, armies[1].disposition) : [null, null];
+    if (pp[0]) dealt++;
+    try {
+      const g = new Game({
+        size: 2000, rounds: A.rounds, seed: (A.seed + pair * 7919) >>> 0,
+        missionId: MISSIONS[pair % MISSIONS.length].id,
+        deployId: DEPLOYMENTS[pair % DEPLOYMENTS.length].id,
+        layoutId: BOARDS[pair % BOARDS.length].id,
+        armies: armies.map(x => JSON.parse(JSON.stringify(x))),
+        primary: pp
+      });
+      AI.deployAll(g);
+      AI.playGame(g, { sides: [0, 1] });
+      if (!g.gameOver) { err++; errs['not finished'] = (errs['not finished'] || 0) + 1; continue; }
+      const va = g.vp[seatA], vb = g.vp[1 - seatA];
+      if (va > vb) win++; else if (vb > va) loss++; else draw++;
+      dVP.push(va - vb);
+      const alive = p => g.units.filter(u => u.owner === p && !u.dead).length;
+      aliveA.push(alive(seatA)); aliveB.push(alive(1 - seatA));
+    } catch (e) {
+      err++; const m = String(e && e.message || e).slice(0, 110); errs[m] = (errs[m] || 0) + 1;
+      if (A.verbose) console.error(e && e.stack || e);
+    }
+  }
+  const n = win + loss, ci = wilson(win, n);
+  console.log(`${a.name.padEnd(12)} v ${b.name.padEnd(34)} ${String(win).padStart(3)}-${String(loss).padEnd(3)} (${draw} drawn)  win ${pct(n ? win / n : 0)} [${pct(ci[0])},${pct(ci[1])}]` +
+              `  VP diff ${mean(dVP).toFixed(1).padStart(6)}  units left ${mean(aliveA).toFixed(1)} v ${mean(aliveB).toFixed(1)}` + (err ? `  ERRORS ${err}` : ''));
+  if (err) for (const [m, c] of Object.entries(errs)) console.log(`      ${c}x ${m}`);
+  return { a: aKey, b: bKey, win, loss, draw, err, dVP: mean(dVP), ci };
+}
+
+const others = A.b ? [A.b] : Object.keys(pack.armies).filter(k => k !== A.a);
+console.log(CTX.boardLine(BOARDS) + `; ${A.games} games per pairing, seed ${A.seed}`);
+const out = others.map(b => play(A.a, b));
+console.log(dealt ? `primaries: each player's own card in ${dealt} games` : 'primaries: no mission cards in data/missions/, so every game scored the shared built-in mission');
+if (A.dump) fs.writeFileSync(A.dump, JSON.stringify(out, null, 1));
