@@ -133,6 +133,64 @@ Click a unit to select it, then click the board (to move) or a highlighted enemy
 shoot / charge / fight). Toggles for line-of-sight rays, range rings and a 6″ grid sit
 at the bottom-left of the board.
 
+### The 3D table
+
+**3D** in the same toolbar swaps the canvas for the same battle in three dimensions, and **2D**
+swaps it back. It is a second view, not a second game: selection, valid targets, the move
+preview, range rings, sight lines and the ruler are the canvas's own state drawn again, and a
+click is handed to the same code as a click on the canvas. Anything you can do flat you can do in
+3D, and a move made in one is the same engine call as a move made in the other.
+
+| Mouse | Does |
+|---|---|
+| click | what a click on the flat board does: select, place, move, target |
+| drag | turn the table |
+| right-drag | slide it |
+| wheel | zoom |
+
+**Table**, **Top**, **P1 side** and **P2 side** put the camera on a bearing with the whole table
+in view. **Eye level** stands it where the selected unit stands, 1.7″ above whatever the unit is
+on, looking at the nearest enemy; turn from there to look at whatever you are asking about. The
+unit itself is not drawn while the camera is behind its eyes, and comes back when you wheel out
+or press a preset. Name tags show through walls, so you can tell where an enemy is; its figure
+does not, which is the point. It is a way to look, not a ruling — the LOS toggle asks the engine.
+
+What it draws, and what that is worth:
+
+- **Heights are the engine's.** A dense feature stands at `Game.featureHeight` (5″), an upper
+  floor is drawn where `Game.decksOf` puts one, at 3″, and a barricade at 2″. Nothing in the view
+  decides a height, so a wall that looks tall enough to hide a unit is one `hasLos` treats that
+  way. Those numbers are still a convention — no card prints a height — and are recorded as one
+  in the constants block at the top of `js/engine.js` and in `docs/GLIDEPATH.md`'s ledger.
+- **Upper floors are see-through**, because a solid one hid every unit on the ground beneath it.
+- **Window openings and broken wall tops are paint.** They are a fixed pattern on the texture,
+  not data. A gap in a wall here says nothing about sight: ask the LOS toggle, which asks the
+  engine.
+- **Models are the engine's derived positions** (`Game.modelPoints`) on bases of the datasheet's
+  diameter, so a unit in Line is drawn as a line. The figures are generic shapes chosen by
+  keyword — a trooper, a rider, a walker, a tank. They are not the miniatures.
+
+It needs `serve.py` (a browser will not load a module from a page opened as a file; the button
+says so and the flat board carries on) and WebGL. It is the one part of the repo with a
+third-party dependency: three.js, vendored in `vendor/` under its MIT licence and fetched only
+when the button is first pressed. The engine, the AI, the tools and the tests do not touch it.
+
+### Watching the AI play
+
+The app is hotseat, and until now `js/ai.js` only ever played headless. **AI phase** plays the
+current phase for *both* players through `AI.playPhase` and moves the game on; **AI auto** keeps
+doing that every 0.9 s until you pause it, the battle ends, or you leave the screen. During
+deployment, AI phase sets up everything not yet on the table. Undo takes back a whole AI phase.
+
+It is the same policy making the same calls as `tools/matchup.js` — `tests/steprun.js` holds a
+game stepped this way to the same score, board and dice as one run in a single call — so what
+you watch is a game the batch tools would have counted. To play *against* it, play your own
+phases by hand and press AI phase on the opponent's.
+
+Pressing either button on a recorded battle relabels both seats of the transcript `mixed`. The
+recorder hooks the engine, so the AI's decisions land on the tape, and a tape labelled `human`
+would have `tools/build_demos.js` cloning the AI.
+
 ## The Army Builder
 
 Faction, Detachment and Force Disposition are dropdowns; datasheets are filtered by
@@ -322,6 +380,12 @@ The compendium needs `serve.py` (or any static server): a page opened straight o
 is not allowed to `fetch` the data files.
 
 ## Pre-made top lists
+
+Battle Setup's **Top lists** also offers every army in `data/chop/armies.json` when that file is
+present, marked `pack`. That is the file `tools/matchup.js` and `tools/fx_report.js` read —
+engine-format datasheets and the armies that name them, built outside the compendium — so the
+lists that could only be played headless can be put on the table. It is gitignored like the rest
+of `data/`; without it the picker is unchanged.
 
 **Army Builder → Pre-made top lists** loads a real undefeated tournament list straight into a
 slot, so you can get to a battle without building an army first. Two by default — one shooting,
@@ -992,6 +1056,10 @@ Closing a conformance item means grepping `js/ai.js`, `js/ui.js` and `js/env.js`
 ## Looking at the board, and checking the engine against itself
 
 Two tools that are not part of the game and are worth knowing about.
+
+(The battle screen now has a 3D view of its own — see *The 3D table* under Controls. That one
+shows a game in progress; this one is still the quickest way to look at a layout with nothing on
+it.)
 
 **`preview3d.html`** — open `http://127.0.0.1:8731/preview3d.html` with the server running. A
 pivotable table: drag to pivot, right-drag or shift-drag to pan, wheel to zoom, and a dropdown
