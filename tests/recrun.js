@@ -90,44 +90,8 @@ const print = g => JSON.stringify({
   held: g.objectives.map(o => o.held) });
 const stripTimes = t => JSON.stringify(Object.assign({}, t, { startedAt: 0, endedAt: 0 }));
 
-/** Mirrors tools/build_demos.js apply(); claim 5 runs the real tool as the drift guard. */
-function apply(g, a) {
-  const by = id => g.units.find(u => u.uid === id);
-  switch (a.kind) {
-    case 'move':       return g.tryMove(by(a.uid), a.x, a.y, a.mode, a.opts || {});
-    case 'stay':       return g.remainStationary(by(a.uid));
-    case 'deploy':     return g.deployUnit(by(a.uid), a.x, a.y);
-    case 'shoot': {
-      const u = by(a.uid), t = by(a.target);
-      if (!u || !t) return 'missing unit';
-      if (a.shootType) u.shootType = a.shootType;
-      const use = (u.def.weapons || []).filter(w => (a.weapons || []).includes(w.n));
-      return g.resolveAttacks(u, t, use.length ? use : u.def.weapons.filter(w => w.type === 'R'), false);
-    }
-    case 'rollCharge': return g.rollCharge(by(a.uid));
-    case 'charge':     return g.commitCharge(by(a.uid), (a.targets || []).map(by).filter(Boolean));
-    case 'fight': {
-      const u = by(a.uid);
-      const w = (u.def.weapons || []).find(x => x.n === a.weapon) || g.bestMelee(u);
-      return g.resolveMelee(u, (a.targets || []).map(by).filter(Boolean), w);
-    }
-    case 'overrun':    return g.overrunPileIn(by(a.uid));
-    case 'pileIn':     return g.pileIn(by(a.uid));
-    case 'consolidate': return g.consolidate(by(a.uid));
-    case 'markFought': return g.markFought(by(a.uid));
-    case 'passFight':  return g.passFight(a.player);
-    case 'formation':  return g.setFormation(by(a.uid), a.formation, a.facing);
-    // 15.01 — the target line rides in ctx; without it the replay is refused
-    case 'stratagem':  return g.useStratagem(a.id, a.player,
-                         { unit: by(a.unit), target: by(a.target) });
-    case 'rile':       return g.armyRile(by(a.uid), a.how, (a.targets || []).map(by).filter(Boolean));
-    case 'katah':      return g.armyKatah(by(a.uid), a.id);
-    case 'ingress':    return g.ingress(by(a.uid), a.x, a.y);
-    case 'reserve':    return g.setReserve(by(a.uid), a.on);
-    case 'endPhase':   return g.nextPhase();
-    default:           return 'unknown action ' + a.kind;
-  }
-}
+/** The replay step every tool uses (tools/replay.js); claim 5 runs the real tool end to end as well. */
+const { apply } = require(ROOT + '/tools/replay.js');
 
 console.log('== recording is deterministic ==');
 const A = recordGame();
@@ -158,7 +122,8 @@ console.log('== the tape replays without a single refusal, onto the same game ==
     if (a.before && a.before.rng != null && g.rand && g.rand.setState)
       g.rand.setState(a.before.rng);
     const err = apply(g, a);
-    if (typeof err === 'string' && err) { refused++; console.log('  refused: ' + a.kind + ' — ' + err); }
+    // an entry marked `refused` was refused when it was recorded, and is on the tape for the dice it rolled
+    if (!a.refused && typeof err === 'string' && err) { refused++; console.log('  refused: ' + a.kind + ' — ' + err); }
   }
   ok(refused === 0, 'zero refusals — the desync stays at zero', refused);
   ok(flow === 0, 'phase/round/active agree with the recorded before-state at every action', flow);

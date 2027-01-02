@@ -255,7 +255,8 @@ console.log('\n== Adeptus Custodes ==');
   const g = game([GUARD], [PLAIN, TANK], { detA: ['Solar Watch'], chooser: (gg, p, q) => { asked.push(q); return null; } });
   const gd = unit(g, 'Guard', 0), inf = unit(g, 'Plain', 1), tank = unit(g, 'Tank', 1);
   put(gd, 20, 22); put(inf, 20 + 1.5 + gd.radius + inf.radius, 22); put(tank, 20, 22 + 1.5 + gd.radius + tank.radius);
-  ok(!gd.readied, 'not readied before its first Command phase');
+  // the battle has begun: if this side had the first turn, its first Command phase has been and gone
+  ok(gd.readied === (g.firstPlayer === 0), 'readied in its own first Command phase and not before', 'first turn: seat ' + g.firstPlayer);
   g.turnNo = 2; R.startTurn(g, 0);
   ok(gd.readied === true, 'readied at the start of its own Command phase');
   phase(g, 0, 'movement', 2);

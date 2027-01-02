@@ -23,12 +23,19 @@ const A = { games: 20, seed: 1, rounds: 5, file: 'data/chop/armies.json', boards
 for (let i = 2; i < process.argv.length; i++) {
   const k = process.argv[i].replace(/^--/, '');
   if (k === 'verbose') { A.verbose = true; continue; }
+  if (k === 'replay') { A.replay = true; continue; }
   A[k] = process.argv[++i];
 }
 A.games = +A.games; A.seed = +A.seed; A.rounds = +A.rounds;
 
-const E = CTX.engine(['Game', 'FACTIONS', 'MISSIONS', 'DEPLOYMENTS', 'TERRAIN_LAYOUTS', 'AI', 'PRIMARY', 'SECONDARY'], ['data.js', 'engine.js', 'ai.js']);
-const { Game, FACTIONS, MISSIONS, DEPLOYMENTS, TERRAIN_LAYOUTS, AI } = E;
+const E = CTX.engine(['Game', 'FACTIONS', 'MISSIONS', 'DEPLOYMENTS', 'TERRAIN_LAYOUTS', 'AI', 'PRIMARY', 'SECONDARY', 'REC'], ['data.js', 'engine.js', 'ai.js', 'record.js']);
+const { Game, FACTIONS, MISSIONS, DEPLOYMENTS, TERRAIN_LAYOUTS, AI, REC } = E;
+/* --replay: every game is recorded, its tape is written out and read back as text, and the tape
+   is played into a fresh engine. Reported: how many came back the same battle to the last roll
+   in the log (tools/replay.js `print`), and how many did so from the seed and the decisions alone,
+   without the dice stream being put back before each action. */
+const REPLAY = require('./replay.js');
+const RP = { games: 0, same: 0, strict: 0, refused: 0, actions: 0, answers: 0, bad: [] };
 /* --preset tabletop: everything the engine knows how to play, in one word. Sight between models
    (06.01), army rules in full, and the December 2026 update. Anything named separately wins. */
 if (A.preset === 'tabletop') { A.sight = A.sight || 'models'; A.rules = A.rules || 'full'; A.slate = A.slate || 'dec2026'; }
@@ -107,6 +114,7 @@ function play(aKey, bKey) {
         armies: armies.map(x => JSON.parse(JSON.stringify(x))),
         primary: pp
       });
+      if (A.replay) REC.start(g, { drivers: ['ai', 'ai'], armies: armies.map(x => JSON.parse(JSON.stringify(x))) });
       AI.deployAll(g);
       /* --watch NAME: follow army A's unit of that name, or the unit a leader of that name leads,
          through each game: the battle round it first charged in and the one it was destroyed in. */
@@ -139,6 +147,25 @@ function play(aKey, bKey) {
         };
       }
       AI.playGame(g, { sides: [0, 1] });
+      if (A.replay) {
+        const tape = JSON.parse(JSON.stringify(REC.stop()));
+        const was = REPLAY.print(g), back = REPLAY.replay(E, tape), hard = REPLAY.replay(E, tape, { strict: true });
+        RP.games++; RP.actions += tape.actions.length; RP.refused += back.refused;
+        RP.answers += tape.actions.reduce((n, a) => n + ((a.answers && a.answers.length) || 0), 0);
+        const same = REPLAY.print(back.g) === was;
+        if (same) RP.same++;
+        if (REPLAY.print(hard.g) === was) RP.strict++;
+        // REPLAY_DUMP=dir: a battle that did not come back the same leaves its tape and both states there
+        if (!same && process.env.REPLAY_DUMP) {
+          const base = path.join(process.env.REPLAY_DUMP, `g${i}_${g.seed}`);
+          fs.writeFileSync(base + '.tape.json', JSON.stringify(tape));
+          fs.writeFileSync(base + '.played.json', was); fs.writeFileSync(base + '.replayed.json', REPLAY.print(back.g));
+        }
+        if (!same || back.refused) RP.bad.push({ game: i, seed: g.seed, refused: back.refused, at: back.firstRefused,
+          kind: back.firstRefused >= 0 ? tape.actions[back.firstRefused].kind : null, drift: hard.drift,
+          off: back.firstOff, offKind: back.firstOff >= 0 ? tape.actions[back.firstOff].kind + ' in the ' + tape.actions[back.firstOff].before.phase + ' phase, round ' + tape.actions[back.firstOff].before.round : null,
+          vp: g.vp.join('-'), vpBack: back.g.vp.join('-') });
+      }
       if (g.aiStats) { STUCK.moves += g.aiStats.moves; STUCK.stuck += g.aiStats.stuck; STUCK.second += g.aiStats.second; STUCK.bent = (STUCK.bent || 0) + (g.aiStats.bent || 0); STUCK.split = (STUCK.split || 0) + (g.aiStats.split || 0); }
       for (const w of watched) WATCH.push({ died: w.dead ? (w._seen || 1) : null, charged: w._charged == null ? null : w._charged, gap: w._gap || {}, tried: w._tried || 0 });
       if (!g.gameOver) { err++; errs['not finished'] = (errs['not finished'] || 0) + 1; continue; }
@@ -186,6 +213,12 @@ function play(aKey, bKey) {
     console.log(`      refused by the engine, a game: ${(rows.reduce((t, r) => t + r[1], 0) / Math.max(1, n)).toFixed(1)}`);
     for (const [k, c] of rows.slice(0, +A.refusals > 1 ? +A.refusals : 12)) console.log(`        ${(c / Math.max(1, n)).toFixed(2)}  ${k}`);
     for (const k in REFUSED) delete REFUSED[k];
+  }
+  if (A.replay && RP.games) {
+    console.log(`      replayed from their tapes: ${RP.same} of ${RP.games} came back the same battle to the last roll (${(RP.actions / RP.games).toFixed(0)} decisions and ${(RP.answers / RP.games).toFixed(0)} answers a game, ${RP.refused} refused)`);
+    console.log(`      from the seed and the decisions alone, the dice stream never put back: ${RP.strict} of ${RP.games}`);
+    for (const b of RP.bad.slice(0, 6)) console.log(`        game ${b.game} seed ${b.seed}: ${b.vp} played, ${b.vpBack} replayed; ${b.refused} refused` + (b.at >= 0 ? `, first at action ${b.at} (${b.kind})` : '') + `; dice first differ inside action ${b.off}` + (b.offKind ? ` (${b.offKind})` : '') + `; without resets the stream is first off before action ${b.drift}`);
+    RP.games = RP.same = RP.strict = RP.refused = RP.actions = RP.answers = 0; RP.bad.length = 0;
   }
   if (DEMISE.rolls) console.log(`      Deadly Demise: ${(DEMISE.rolls / Math.max(1, n)).toFixed(2)} rolls and ${(DEMISE.blasts / Math.max(1, n)).toFixed(2)} blasts a game`);
   return { a: aKey, b: bKey, win, loss, draw, err, dVP: mean(dVP), ci, games: rows, used: [USED[0], USED[1]], demise: Object.assign({}, DEMISE) };

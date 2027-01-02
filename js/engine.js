@@ -29,7 +29,7 @@ function mulberry32(a) {
 function makeRng(seed) {
   let state = (seed >>> 0) || 1;
   const f = () => { const r = mulberry32(state)(); state = (state + 0x6D2B79F5) | 0; return r; };
-  f.getState = () => state;
+  f.getState = () => state >>> 0;          // one spelling of a position: it used to be signed after a draw and unsigned after a restore
   f.setState = (v) => { state = (v >>> 0) || 1; };
   f.seeded = true;
   return f;
@@ -273,6 +273,12 @@ class Game {
        replayable -- which is the point, for a training harness. */
     this.seed = (cfg.seed == null) ? null : (cfg.seed >>> 0);
     this.rand = this.seed == null ? Math.random : makeRng(this.seed);
+    /* A second stream, for whatever is THINKING about the battle rather than playing it: the
+       candidate spots js/ai.js samples. The dice are then drawn by the engine alone, so a battle
+       is its seed and its decisions and nothing else, and a driver can think as much or as
+       little as it likes without changing the next roll. Seeded from the same seed, so a
+       seeded AI battle is still the same battle twice. */
+    this.thinkRand = this.seed == null ? Math.random : makeRng((this.seed ^ 0x5bd1e995) >>> 0);
     const size = BOARD_SIZES[cfg.size] || BOARD_SIZES[2000];
     this.w = size.w; this.h = size.h;
     this.pointsLimit = cfg.size;
@@ -354,6 +360,9 @@ class Game {
     // per-player primary missions, set by the setup screen from the two Force
     // Dispositions; null means fall back to the single shared mission
     this.primary = cfg.primary || [null, null];
+    // how each player's secondaries were set up, kept so a recording can say so
+    this.secondarySetup = { mode: cfg.secondaryMode ? cfg.secondaryMode.slice() : null,
+                            fixed: cfg.secondaryFixed ? cfg.secondaryFixed.map(x => (x || []).slice()) : null };
     this.primaryLog = [[], []];
     // M8 — Objective Actions and operation markers
     if (typeof MISSION_ACTIONS !== 'undefined') MISSION_ACTIONS.init(this);
@@ -4048,11 +4057,16 @@ class Game {
         /* A driver may choose where a unit scouts to (js/ai.js does, under `deploy`):
            `false` is "stay where it is", a point is tried, and anything else -- no chooser, no
            answer, or a point the rules refuse -- falls through to the default below. */
-        if (typeof this.scoutChooser === 'function') {
-          const c = this.scoutChooser(u);
-          if (c === false) continue;
-          if (c && !this.scoutMove(u, c.x, c.y)) continue;
-        }
+        /* Where a unit scouts to is a decision, made inside the last deployment: it is written
+           to the answer log so it rides on that action of a recording, and read back from the
+           feed on a replay, like an army's own answers (js/armyrules.js `ask`). */
+        let c;
+        const feed = this.answerFeed;
+        if (feed && feed.length && feed[0] && feed[0].scout === u.uid) c = feed.shift().to;
+        else if (typeof this.scoutChooser === 'function') c = this.scoutChooser(u);
+        if (this.answerLog) this.answerLog.push({ scout: u.uid, to: c === false ? false : (c && c.x != null ? { x: c.x, y: c.y } : null) });
+        if (c === false) continue;
+        if (c && !this.scoutMove(u, c.x, c.y)) continue;
         const max = this.scoutDistance(u);
         const o = this.objectives.slice()
           .sort((a, b) => this.gapToArea(u, a.area) - this.gapToArea(u, b.area))[0];
@@ -4426,7 +4440,7 @@ class Game {
     return Math.max(1, Math.floor(u.models / 5));      // special / heavy weapons
   }
 
-  attackCount(u, w, target, share) {
+  attackCount(u, w, target, share, mean) {
     let n = this.bearers(u, w);
     /* 04.02 — "visible to the model that has that weapon". `share` is the
        fraction of the unit's models with a line to the target (sightShare); it
@@ -4448,6 +4462,15 @@ class Game {
     if (w.type === 'M' && u.charged && u.def.abilities.some(a => /add 1 to its Attacks/i.test(a.d))) bonus += 1;
     bonus += (w._fx || this.fxFor(u, target, w, w.type === 'M')).att;   // abilities read off their wording, see FX
 
+    /* `mean`: what the count comes to on average, and no dice. This is for anything that is
+       weighing an attack rather than making one. js/ai.js used to call this without it, so
+       every target it considered for a weapon with a random Attacks characteristic rolled
+       the game's dice: its estimate was one sample, and the battle's next roll was not the
+       one it would have been had the AI not looked. */
+    if (mean) {
+      const a = parseDice(w.a), avg = a.flat + a.n * (a.sides + 1) / 2;
+      return { total: n * Math.max(0, avg + bonus), perModel: (w.a + (bonus ? ' +' + bonus : '')), bearers: n };
+    }
     // random Attacks characteristics are rolled separately for each bearer
     let total = 0;
     for (let i = 0; i < n; i++) total += Math.max(0, rollDice(w.a, this.rand).total + bonus);
@@ -5391,6 +5414,7 @@ class Game {
          middle of a replay silently forks it. */
       seed: this.seed,
       rngState: (this.rand && this.rand.getState) ? this.rand.getState() : null,
+      thinkState: (this.thinkRand && this.thinkRand.getState) ? this.thinkRand.getState() : null,
       // the sight rule in force, so a resumed battle is not quietly played under the other one
       sight: this.sightRule(),
       /* The secondary DECK, not just the hand. deserialise used to rebuild it as
@@ -5445,6 +5469,8 @@ class Game {
     // rather than in the undefined limbo described in serialise()
     g.rand = (s.seed == null) ? Math.random : makeRng(s.seed);
     if (s.rngState != null && g.rand.setState) g.rand.setState(s.rngState);
+    g.thinkRand = (s.seed == null) ? Math.random : makeRng((s.seed ^ 0x5bd1e995) >>> 0);
+    if (s.thinkState != null && g.thinkRand.setState) g.thinkRand.setState(s.thinkState);
     if (g.fightStep == null) g.fightStep = (g.phase === 'fight') ? 'remaining' : 'done';
     if (g.fightTurn == null) g.fightTurn = g.activePlayer || 0;
     if (!Array.isArray(g.fightPassed)) g.fightPassed = [false, false];

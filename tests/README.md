@@ -209,7 +209,10 @@ pinned properly, in `strat_body.js`, and was checked to fail against the pre-fix
                                 #   best spot or goes round a wall instead of standing still
     node tests/taperun.js       # a recorded battle with army rules replays exactly, whoever answered the
                                 #   army's choices: the answers ride on the tape, and riling and ka'tahs
-                                #   are recorded actions
+                                #   are recorded actions; and it replays from the seed and the decisions
+                                #   alone, the dice stream never put back (scout moves, fights with two
+                                #   weapons, a move refused after its advance roll, an AI that weighs
+                                #   attacks without rolling for them)
     node tests/oppstratrun.js   # Deadly Demise (24.08), one stratagem on a unit in a phase (15.01), and the
                                 #   detachment stratagems of the Knights, Space Marines, Custodes and Orks
                                 #   lists: what each costs, when it is offered, and what it does to the dice

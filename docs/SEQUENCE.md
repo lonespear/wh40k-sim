@@ -7,8 +7,8 @@ mission sequence (who is Attacker, who deploys first) is not in the core rules t
 and is marked where it is assumed.
 
 `tests/sequencerun.js` watches whole battles and fails if any of the ordering below is broken.
-`tests/taperun.js` and `tests/recrun.js` hold that a recorded battle replays to the same final
-state. `docs/ENGINE_DELTA_11E.md` is the rule-by-rule audit; this file is only about order.
+`tests/taperun.js` and `tests/recrun.js` hold that a recorded battle replays to the same battle,
+and `node tools/matchup.js ... --replay` checks it on real lists (see *Replaying a battle* below). `docs/ENGINE_DELTA_11E.md` is the rule-by-rule audit; this file is only about order.
 
 Three settings decide how much of the game is played, and a battle should say which it used:
 `sight: 'models'` (lines of sight between models, 06.01), `armyRules: 'full'` (army and detachment
@@ -60,7 +60,7 @@ Below the second level of army rules steps 1 and 2 run the other way round, as t
 | Select a unit | 09.02 | One unit at a time, each once | `tryMove`, `remainStationary` | `sequencerun` |
 | Remain stationary | 09.04 | Nothing moves | `remainStationary` | `moverun` |
 | Normal move | 09.05, 03 | Up to its Move, plus any army-rule bonus; the path may bend and every inch is counted; it cannot cross dense terrain or enemy models, or end engaged | `tryMove` | `moverun`, `corerun` |
-| Advance | 09.06 | The D6 is rolled first and the unit is then committed to an advance; no charge or action after, Assault weapons only | `rollAdvance`, `tryMove` | `moverun` |
+| Advance | 09.06 | The D6 is rolled first, as a call of its own, and the unit is then committed to an advance; no charge or action after, Assault weapons only | `rollAdvance`, `tryMove` | `moverun`, `taperun` |
 | Fall back | 09.07, 06.03 | Ordered Retreat, or Desperate Escape with hazard rolls and a battle-shock test | `tryMove` | `corerun`, `oppstratrun` |
 | Taking to the skies | 21.03, 24.17 | Declared for the move; costs 2" unless the unit hovers (*full*) | `takeToTheSkies` | `heightrun`, `oppstratrun` |
 | Transports | 18.02 to 18.05 | Embark; the three ways to disembark; an emergency disembark when the transport is destroyed | `embark`, `disembark`, `emergencyDisembark` | `reserverun` |
@@ -110,6 +110,27 @@ Below the second level of army rules steps 1 and 2 run the other way round, as t
 | End-of-turn rules | army | An oath checked | `ARMY_RULES.endTurn` | `rulesrun` |
 
 After the second player's fifth turn the battle ends and end-of-battle scoring is done.
+
+## Replaying a battle
+
+A battle is its seed and its decisions. The recorder (`js/record.js`) writes down every engine
+call that was a decision, and with each one: the answers given to questions asked while it ran
+(an army's own choices, and where a unit scouted to), and where the dice stream stood before and
+after. `tools/replay.js` puts a tape to a fresh engine.
+
+- The dice are drawn by the engine and by nothing else. Whatever is deciding (js/ai.js, a person,
+  later a trained policy) has a stream of its own for its own sampling (`thinkRand`) and weighs
+  attacks by their average (`attackCount(..., mean)`), so thinking more or less does not change
+  the next roll.
+- A call the engine refused is not on the tape, unless it rolled dice before it was refused (an
+  advance roll, then "too far"): the roll stands, so the call is recorded, marked `refused`.
+- The tape names the sight rule, the army-rules level, the rules update, each player's primary
+  and how each set up their secondaries. A replay is built from those.
+- `node tools/matchup.js --a chop --b orks_rigs --games 12 --preset tabletop --replay` records
+  every game, writes its tape out as text, reads it back, replays it, and compares everything:
+  score, Command points, every unit and objective, the cards, the dice stream and the whole log.
+  It reports how many came back the same battle, and how many did so without the dice stream
+  ever being put back to where the tape says it was.
 
 ## Where this is still not the table
 

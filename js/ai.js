@@ -36,11 +36,12 @@
 
 const AI = (() => {
 
-  /* Randomness here draws from g.rand, never Math.random. The AI's own sampling
-     -- candidate positions, deployment spots, ingress points -- is part of what
-     makes a game turn out the way it does, so a seeded Game whose opponent
-     still rolled from Math.random would not replay. See the dice block in
-     js/engine.js for why the stream is per-Game rather than global. */
+  /* Randomness here draws from the game's THINKING stream (g.thinkRand), never Math.random and
+     never the dice (g.rand). The AI's own sampling -- candidate positions, deployment spots,
+     ingress points -- is part of what makes a game turn out the way it does, so it is seeded
+     with the battle; but it is not a roll, and it used to be drawn from the dice stream, which
+     made the next roll of the battle depend on how many spots the AI had looked at. */
+  const think = g => g.thinkRand || g.rand || Math.random;
 
   /* ---------------------------------------------------------------- dice */
   /* A d6 roll of 1 always fails and a 6 always succeeds, so every
@@ -118,7 +119,7 @@ const AI = (() => {
    */
   function weaponDamage(g, att, tgt, w, melee) {
     let ac;
-    try { ac = g.attackCount(att, w, tgt); } catch (e) { return 0; }
+    try { ac = g.attackCount(att, w, tgt, undefined, true); } catch (e) { return 0; }      // the average: the AI never rolls the game's dice
     if (!ac || !ac.total) return 0;
     const attacks = ac.total;
 
@@ -1669,6 +1670,9 @@ const AI = (() => {
         return pick;
       };
       const go = c => {
+        /* 09.06: the roll is made, then the move. Made as its own call it is on the tape; rolled
+           inside a move that was then refused, it stayed on the unit and was on no tape at all. */
+        if (best.mode === 'advance' && !u.advanceRoll) g.rollAdvance(u);
         let no = g.tryMove(u, c.x, c.y, best.mode);
         if (no && /dense terrain is in the way/.test(no) && !u.skies) {
           const b = bend(c, best.mode);
@@ -1990,8 +1994,8 @@ const AI = (() => {
     let best = null;
     for (const whole of (strict ? [true, false] : [false])) {
       for (let i = 0; i < 400; i++) {
-        const x = x0 + g.rand() * (x1 - x0);
-        const y = y0 + g.rand() * (y1 - y0);
+        const x = x0 + think(g)() * (x1 - x0);
+        const y = y0 + think(g)() * (y1 - y0);
         if (!g.inZone(x, y, p)) continue;
         if (whole && !inside(x, y)) continue;
         if (g.canStandAt(u, x, y)) continue;
@@ -2015,7 +2019,7 @@ const AI = (() => {
        and Space Marine Scout Squads are both this shape. */
     if (g.canInfiltrate(u)) {
       for (let i = 0; i < 500; i++) {
-        const x = g.rand() * g.w, y = g.rand() * g.h;
+        const x = think(g)() * g.w, y = think(g)() * g.h;
         if (g.inZone(x, y, p)) continue;          // in-zone is the loop above
         if (g.infiltrateLegal(u, x, y)) continue;
         if (g.canStandAt(u, x, y)) continue;
@@ -2028,8 +2032,8 @@ const AI = (() => {
 
     // fall back to anywhere legal rather than leaving the unit undeployed
     for (let i = 0; i < 600; i++) {
-      const x = x0 + g.rand() * (x1 - x0);
-      const y = y0 + g.rand() * (y1 - y0);
+      const x = x0 + think(g)() * (x1 - x0);
+      const y = y0 + think(g)() * (y1 - y0);
       if (!g.inZone(x, y, p)) continue;
       if (!g.deployUnit(u, x, y)) return true;
     }
@@ -2132,7 +2136,7 @@ const AI = (() => {
         } finally { u.x = ox; u.y = oy; }
         if (!best || s > best.s) best = { s, x, y };
       };
-      for (let i = 0; i < 400; i++) consider(g.rand() * g.w, g.rand() * g.h);
+      for (let i = 0; i < 400; i++) consider(think(g)() * g.w, think(g)() * g.h);
       if (!best) for (let x = 2; x < g.w; x += 2) for (let y = 2; y < g.h; y += 2) consider(x, y);
       if (best) g.ingress(u, best.x, best.y);
     }
@@ -2356,7 +2360,7 @@ const AI = (() => {
         } finally { u.x = ox; u.y = oy; }
         if (!best || s > best.s) best = { s, u, x, y };
       };
-      for (let i = 0; i < 300; i++) consider(g.rand() * g.w, g.rand() * g.h);
+      for (let i = 0; i < 300; i++) consider(think(g)() * g.w, think(g)() * g.h);
     }
     if (!best || best.s <= 0.5) return false;
     if (g.useStratagem('ingress', p, { unit: best.u })) return false;

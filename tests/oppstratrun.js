@@ -296,6 +296,8 @@ console.log('== Knights ==');
   const g = game([LANCER, PALADIN, ERRANT, ARMIGER, ARM2, ARM3], [FOE], { detA: ['Freeblade Company'], detB: [], chooser: (gg, p, q) => q.options ? q.options[0] : undefined });
   const [l, pa, e, a1, a2, a3] = ['Lancer', 'Paladin', 'Errant', 'Armiger', 'Armiger Two', 'Armiger Three'].map(n => unit(g, n, 0)), f = unit(g, 'Foe', 1);
   put(l, 10, 10); put(a1, 10, 18); put(pa, 30, 10); put(a2, 30, 18); put(e, 50, 10); put(a3, 50, 36); put(f, 30, 40);
+  // the battle may already have had a Command phase, with the units where they were deployed
+  [l, pa, e, a1, a2, a3].forEach(u => { u.duty = null; });
   at(g, 0, 'command', 2); R.commandAbilities(g, 0);
   ok(a1.duty && a1.duty.id === 'lancer' && R.chargeAfter(g, a1, 'advance') && !R.chargeAfter(g, a2, 'advance'), "Lancer's Duty: the Armiger within 12\" may charge after advancing");
   const x = g.fxFor(a2, f, GUN, false), m = g.fxFor(a2, f, FIST, true);

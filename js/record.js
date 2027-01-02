@@ -31,9 +31,22 @@ const REC = (() => {
                 'setFormation', 'useStratagem', 'startAction', 'ingress',
                 'setReserve', 'deployUnit', 'nextPhase', 'overrunPileIn',
                 'pileIn', 'consolidate', 'takeToTheSkies', 'declareMobile',
-                'embarkAtStart', 'embark', 'disembark', 'armyRile', 'armyKatah', 'undo'];
+                'embarkAtStart', 'embark', 'disembark', 'armyRile', 'armyKatah',
+                'pileInStep', 'consolidateStep', 'undo'];
 
   let on = false, g = null, orig = null, tape = null;
+  /** Which entries of the unit's datasheet a list of weapons is: two weapons can share a name. */
+  function which(u, ws) {
+    const all = (u && u.def && u.def.weapons) || [];
+    // a weapon weighed against a target is a copy of the one on the datasheet, which it names in `_of`
+    const wi = (ws || []).map(w => { const i = all.indexOf(w); return i >= 0 || !w || !w._of ? i : all.indexOf(w._of); });
+    return wi.length && wi.every(i => i >= 0) ? { wi } : {};
+  }
+  /** A call's options, when it has any that survive JSON. */
+  function plain(o) {
+    if (!o || typeof o !== 'object') return {};
+    try { const c = JSON.parse(JSON.stringify(o)); return Object.keys(c).length ? { opts: c } : {}; } catch (e) { return {}; }
+  }
   /* resolveMelee resolves each weapon through resolveAttacks, and both are
      wrapped, so a fight made through the UI would be written down twice. Only
      the outermost recorded call is a decision; the rest is the engine working. */
@@ -72,16 +85,22 @@ const REC = (() => {
          attacks that no shooting action could ever match, and there were zero
          fight records because js/ai.js resolves melee through resolveAttacks
          directly rather than through resolveMelee. */
+      /* A fight made as one call with a list of weapons (js/ai.js does) is written down as
+         that: every weapon, which entry of the datasheet each is, and the call's own options.
+         It used to keep the first weapon's name alone and replay through resolveMelee, which
+         resolves each weapon as its own sequence: the same attacks, but rules that wait for
+         "the attacking unit's attacks" then rolled in a different order. */
       case 'resolveAttacks':   return a[3]
-        ? { kind: 'fight', uid: uid(a[0]), targets: [uid(a[1])],
-            weapon: (a[2] && a[2][0] && a[2][0].n) || null }
-        : { kind: 'shoot', uid: uid(a[0]), target: uid(a[1]),
+        ? Object.assign({ kind: 'fight', via: 'attacks', uid: uid(a[0]), targets: [uid(a[1])],
+            weapon: (a[2] && a[2][0] && a[2][0].n) || null,
+            weapons: (a[2] || []).map(w => w && w.n) }, which(a[0], a[2]), plain(a[4]))
+        : Object.assign({ kind: 'shoot', uid: uid(a[0]), target: uid(a[1]) }, which(a[0], a[2]), plain(a[4]), {
             weapons: (a[2] || []).map(w => w && w.n),
             /* 10.02 — which shooting type was chosen decides which weapons may
                fire and what they may target, so a transcript that omits it
                cannot be replayed: the replay infers a default and then finds the
                recorded target "not valid". */
-            shootType: a[0] && a[0].shootType };
+            shootType: a[0] && a[0].shootType });
       case 'rollCharge':       return { kind: 'rollCharge', uid: uid(a[0]) };
       /* 09.06 — the Advance roll is made BEFORE the move, and js/ui.js makes it
          from a separate button so the player can see the range before choosing
@@ -113,6 +132,11 @@ const REC = (() => {
          unit that became engaged mid-phase (dragged in by an enemy's overrun).
          Those calls are depth 0, on no tape, and were the residual 0.1" of
          position drift after the overrun fix. */
+      /* The steps themselves, when a driver runs one (js/ai.js does, each time round its fight
+         loop): the step announces itself in the log, so a replay that made only its pile-ins
+         came back a line short. Run inside nextPhase or markFought they are off the tape. */
+      case 'pileInStep':       return { kind: 'pileInStep', sides: a[0] || null };
+      case 'consolidateStep':  return { kind: 'consolidateStep', sides: a[0] || null };
       case 'pileIn':           return { kind: 'pileIn', uid: uid(a[0]) };
       case 'consolidate':      return { kind: 'consolidate', uid: uid(a[0]) };
       case 'markFought':       return { kind: 'markFought', uid: uid(a[0]) };
@@ -164,6 +188,12 @@ const REC = (() => {
         armyRules: g.rules ? (g.rules.full ? 'full' : true) : false,
         // the rules update the battle was played under (null = the rulebook as launched)
         slate: g.slate || null,
+        /* Each player's own primary mission, by its slug, and how each set up their
+           secondaries. The game screen builds a battle with all three; without them a
+           replay scored the shared mission and drew both players tactical cards. */
+        primary: (g.primary || [null, null]).map(m => (m && m.slug) || null),
+        secondaryMode: (g.secondarySetup && g.secondarySetup.mode) || null,
+        secondaryFixed: (g.secondarySetup && g.secondarySetup.fixed) || null,
       },
       /* WHO DROVE EACH SEAT. The whole point of the corpus is to clone a HUMAN,
          and until now a transcript did not say whether one was involved: the
@@ -217,7 +247,20 @@ const REC = (() => {
         if (!refused && depth === 0) {
           const d = describe(name, args);
           if (d && g.answerLog && g.answerLog.length) d.answers = g.answerLog.splice(0);
+          /* Where the dice stream stood when the call returned. A replay that ends an action
+             anywhere else has rolled different dice inside it, and this is how it is caught at
+             the action it happened in rather than thirty actions later. */
+          if (d && g.rand && g.rand.getState) d.rngAfter = g.rand.getState() >>> 0;
           if (d) tape.actions.push(Object.assign(d, { at: tape.actions.length, before }));
+        }
+        /* A call the engine refused is no demonstration, but one that rolled dice before it was
+           refused has changed the battle: the roll stays where it was made. It goes on the tape
+           marked `refused`, so a replay makes the same refused call and is left in the same
+           state; a learner skips it. */
+        else if (refused && depth === 0 && before.rng != null && (g.rand.getState() >>> 0) !== (before.rng >>> 0)) {
+          const d = describe(name, args);
+          if (d && g.answerLog && g.answerLog.length) d.answers = g.answerLog.splice(0);
+          if (d) tape.actions.push(Object.assign(d, { refused: true, rngAfter: g.rand.getState() >>> 0, at: tape.actions.length, before }));
         }
         /* AUTO-SAVE WHEN THE BATTLE ENDS.
            The first version only saved when you pressed the button a second

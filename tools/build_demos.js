@@ -43,7 +43,7 @@ const A = args();
    invented `l1` puts walls where the player saw open ground, and every move
    after the first refusal is measured from a position the game never held. */
 const E = require('./engine_ctx.js').engine(
-  ['Game', 'FACTIONS', 'MISSIONS', 'DEPLOYMENTS', 'TERRAIN_LAYOUTS', 'AI', 'ENV']);
+  ['Game', 'FACTIONS', 'MISSIONS', 'DEPLOYMENTS', 'TERRAIN_LAYOUTS', 'AI', 'ENV', 'PRIMARY']);
 
 /** Which legalActions() entry best matches what the human did, and how far off. */
 function project(acts, a) {
@@ -82,57 +82,9 @@ function project(acts, a) {
 }
 
 /** Reapply a recorded action to the live game. */
-function apply(g, a) {
-  const by = id => g.units.find(u => u.uid === id);
-  switch (a.kind) {
-    case 'move':       return g.tryMove(by(a.uid), a.x, a.y, a.mode, a.opts || {});
-    case 'embarkStart': return g.embarkAtStart(by(a.uid), by(a.into));
-    case 'embark':     return g.embark(by(a.uid), by(a.into));
-    case 'disembark':  return g.disembark(by(a.uid), a.x, a.y);
-    case 'skies':      return g.takeToTheSkies(by(a.uid), a.on !== false);
-    case 'mobile':     return g.declareMobile(by(a.uid), a.on !== false);
-    case 'stay':       return g.remainStationary(by(a.uid));
-    case 'deploy':     return g.deployUnit(by(a.uid), a.x, a.y);
-    case 'shoot': {
-      const u = by(a.uid), t = by(a.target);
-      if (!u || !t) return 'missing unit';
-      if (a.shootType) u.shootType = a.shootType;
-      const use = (u.def.weapons || []).filter(w => (a.weapons || []).includes(w.n));
-      return g.resolveAttacks(u, t, use.length ? use : u.def.weapons.filter(w => w.type === 'R'), false);
-    }
-    case 'rollCharge': return g.rollCharge(by(a.uid));
-    /* 09.06 — reapplied so the roll comes off the stream where the recording
-       took it. Without it tryMove rolls its own and the unit is refused as
-       "too far" for a move it plainly made. */
-    case 'advanceRoll': { const u = by(a.uid); return u ? (g.rollAdvance(u), null) : 'no unit'; }
-    case 'charge':     return g.commitCharge(by(a.uid), (a.targets || []).map(by).filter(Boolean));
-    case 'fight': {
-      const u = by(a.uid);
-      const w = (u.def.weapons || []).find(x => x.n === a.weapon) || g.bestMelee(u);
-      return g.resolveMelee(u, (a.targets || []).map(by).filter(Boolean), w);
-    }
-    case 'overrun':    return g.overrunPileIn(by(a.uid));
-    case 'pileIn':     return g.pileIn(by(a.uid));
-    case 'consolidate': return g.consolidate(by(a.uid));
-    case 'markFought': return g.markFought(by(a.uid));
-    case 'passFight':  return g.passFight(a.player);
-    case 'formation':  return g.setFormation(by(a.uid), a.formation, a.facing);
-    case 'stratagem':  return g.useStratagem(a.id, a.player,
-                         { unit: by(a.unit), target: by(a.target) });
-    case 'rile':       return g.armyRile(by(a.uid), a.how, (a.targets || []).map(by).filter(Boolean));
-    case 'katah':      return g.armyKatah(by(a.uid), a.id);
-    case 'ingress':    return g.ingress(by(a.uid), a.x, a.y);
-    case 'reserve':    return g.setReserve(by(a.uid), a.on);
-    /* M8 — an objective action. Older transcripts stored the target's id alone;
-       MISSION_ACTIONS.start needs its `kind` too, so those replay as the first
-       legal option rather than being refused outright. */
-    case 'action':     return g.startAction(by(a.uid),
-                         a.target == null ? null
-                         : (typeof a.target === 'object' ? a.target : { id: a.target }));
-    case 'endPhase':   return g.nextPhase();
-    default:           return 'unknown action ' + a.kind;
-  }
-}
+/* The replay step, and the rebuilding of a game from its tape, are tools/replay.js: the tests
+   and tools/matchup.js --replay use the same ones. */
+const { apply, rebuild } = require('./replay.js');
 
 const dir = path.join(ROOT, A.dir);
 if (!fs.existsSync(dir)) {
@@ -161,19 +113,21 @@ for (const f of files) {
   });
   let g;
   try {
-    g = new E.Game({
-      size: 2000, rounds: t.config.maxRounds || 5, seed: t.seed,
-      missionId: t.config.missionId, deployId: t.config.deployId, layoutId: t.config.layoutId,
-      sight: t.config.sight,                       // 06.01 — the rule it was played under; older tapes name none
-      armyRules: t.config.armyRules === 'full' ? 'full' : !!t.config.armyRules,   // army rules as written; older tapes played none
-      slate: t.config.slate || null,               // the rules update; older tapes were played at launch rules
-      armies: [JSON.parse(JSON.stringify(t.armies[0])), JSON.parse(JSON.stringify(t.armies[1]))],
-    });
+    g = rebuild(E, t);
   } catch (e) { console.error(`  ${f}: could not rebuild — ${e.message}`); continue; }
   const drivers = t.drivers || ['unknown', 'unknown'];
 
   let prevRng = null;
   for (const a of t.actions) {
+    /* A call the engine refused after rolling for it (js/record.js): made again so the battle is
+       left as it was, and not a demonstration of anything. */
+    if (a.refused) {
+      if (a.before && a.before.rng != null && g.rand && g.rand.setState) g.rand.setState(a.before.rng);
+      g.answerFeed = a.answers ? a.answers.slice() : null;
+      apply(g, a);
+      if (a.before && a.before.rng != null) prevRng = a.before.rng;
+      continue;
+    }
     /* The seat is the ACTING UNIT'S owner, not the active player. In the Fight
        phase both players activate units (12.04 alternates between them), so
        enumerating the active player's actions for a fight made by the other side
@@ -232,7 +186,7 @@ for (const f of files) {
       if (u && !u.advanceRoll) {
         g.rand.setState(prevRng);
         g.rollAdvance(u);
-        if (g.rand.getState() === a.before.rng) recovered++;
+        if ((g.rand.getState() >>> 0) === (a.before.rng >>> 0)) recovered++;
         else { u.advanceRoll = 0; g.rand.setState(a.before.rng); }
       }
     }
@@ -266,6 +220,8 @@ const EXPECTED = { deploy: 'the env does not model deployment — AI.deployAll p
                    markFought: 'implicit in the fight action',
                    overrun: 'the extra pile-in an overrun fight grants — forced toward the closest target, not a choice',
                    pileIn: 'a 12.02 pile-in a driver ran outside the phase-start step — forced, not a choice',
+                   pileInStep: 'the 12.02 step a driver ran — forced, not a choice',
+                   consolidateStep: 'the 12.07 step a driver ran — forced, not a choice',
                    consolidate: 'a 12.07 consolidation a driver ran outside the sequence-end step — forced, not a choice',
                    action: 'objective actions are not in the action space yet',
                    stratagem: 'stratagems are not in the action space yet',

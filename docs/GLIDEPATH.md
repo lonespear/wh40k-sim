@@ -3317,3 +3317,65 @@ The full table will be re-run when the sequence work stops changing the game.
   other lists that move a unit in the enemy's turn are likewise still out.
 
 53 fast suites pass.
+
+### Does a real battle replay? It did not.
+
+The claim being made for this project is that a battle can be written down and played back
+exactly. `tests/taperun.js` held that for invented armies. Nothing checked it for the real lists
+with everything switched on, so `tools/matchup.js --replay` now does: every game is recorded, its
+tape is written out as text and read back, the tape is played into a fresh engine, and the two
+battles are compared on everything (score, Command points, every unit and objective, the cards,
+the dice stream, and the whole log, which has every roll in it).
+
+**The first run: 0 of 4 games came back the same battle.** Ninety-one recorded actions were
+refused on replay and two of the four replays ended on a different score. The invented armies
+had passed because they never did any of the things below. Seven causes, found one at a time by
+recording where the dice stream stood after every action and looking at the first action that
+left it somewhere else:
+
+1. **The tape did not say which primary each player scored**, or how each set up their
+   secondaries. The game screen builds a battle with both; a replay scored the shared mission
+   and drew both players tactical cards. They are on the tape now and a replay is built from them.
+2. **Where a unit scouted to was on no tape.** Scout moves are made inside the last deployment
+   and the driver chooses them. The choice now rides on that action, like an army's own answers.
+3. **The AI rolled the game's dice while it was thinking.** Its damage estimate asked the engine
+   how many attacks a weapon makes, and for a weapon with a random number of attacks the engine
+   rolled for it, from the battle's own dice. So every target the AI weighed for such a weapon
+   moved the stream on, its estimate was one sample in place of the average, and the next roll of
+   the battle depended on how many targets the AI had looked at. The engine now gives the
+   average when asked to (`attackCount(..., mean)`), with no dice, and the AI asks for that.
+4. **A fight was written down as its first weapon.** The AI fights with one call and a list of
+   weapons; the tape kept one name and replayed through the other entry point, which resolves
+   each weapon as its own sequence. Same attacks, but a rule that waits for "the attacking
+   unit's attacks" (A.08, in since this morning) then rolled in a different order. A fight is now
+   recorded as it was called: every weapon, and which entry of the datasheet each is, because a
+   spear can be on the datasheet twice under one name, once to shoot with and once to fight with,
+   and by name alone the replay used both.
+5. **An advance roll made for a move that was then refused stayed on the unit and was on no
+   tape.** The AI now makes the roll as a call of its own before it moves, which is the printed
+   order (09.06) and what a person does. And the recorder writes down any call the engine
+   refused after rolling for it, marked `refused`, so a replay makes the same refused call.
+6. **The pile-in and consolidate steps announce themselves in the log**, and when a driver ran a
+   step only its moves were recorded. The replay came back a line short. The steps are recorded.
+7. **A position in the dice stream was spelled two ways**, signed after a draw and unsigned after
+   a restore. One spelling now.
+
+And one change of structure that follows from 3: **the dice are drawn by the engine and by nothing
+else.** The AI's own sampling of spots (where to deploy, where to arrive) used the dice stream
+too, between decisions, which is why a tape had to carry the stream's position before every
+action and put it back. It has its own stream now (`thinkRand`, seeded from the battle's seed).
+So a battle is its seed and its decisions: a tape replays with the dice stream never put back,
+and a driver can think as much or as little as it likes without changing the next roll. That is
+the property a learned policy needs from the thing it plays.
+
+- `tests/taperun.js` is 25 assertions (was 14) and now holds each of these on invented armies
+  that do the things the real ones do: a scout move, two weapons in every fight, a weapon listed
+  twice under one name, a D6-attacks weapon, a move refused after its advance roll.
+- Two tests assumed who won the roll for the first turn and broke when the dice stream stopped
+  being moved by the AI's deployment. They now say what they meant.
+- `tools/replay.js` is the one replay step; `tools/build_demos.js` and the tests use it.
+- **Every AI game is a different game again**, for the second time today: the AI's estimates are
+  averages and its looking no longer moves the dice. No win rate from before this entry should be
+  compared with one after it.
+
+53 fast suites pass.
