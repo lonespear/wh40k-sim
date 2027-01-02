@@ -91,7 +91,7 @@ for (const d of list) {
     const s2 = (sp.alt && i === n - 1 && n > 1) ? sp.alt.spec : sp;
     inst.push({ tpl: MODELS.template(s2, r, i), m: new THREE.Matrix4().makeRotationY(0.35).setPosition((i - (n - 1) / 2) * step, 0, 0) });
   }
-  if (x > 0 && x + width > ROW) { x = 0; z += rowDepth + 1.5; rowDepth = 0; }
+  if (x > 0 && x + width > ROW) { x = 0; z += rowDepth + 3.5; rowDepth = 0; }
   const mesh = new THREE.Mesh(MODELS.assemble(inst), mats(sp.palette)); mesh.castShadow = true; mesh.receiveShadow = true;
   mesh.position.set(x + width / 2, 0, z); scene.add(mesh);
   const tag = label(d.name); tag.position.set(x + width / 2, 0.45, z + depth / 2 - 0.6); scene.add(tag);
@@ -99,7 +99,7 @@ for (const d of list) {
 }
 const cx = maxX / 2, cz = (z + rowDepth) / 2;
 controls.target.set(cx, 1.2, cz);
-{ const span = Math.max(maxX, (z + rowDepth) * 1.7), dist = span * 0.95 + 8;
+{ const span = Math.max(maxX, (z + rowDepth) * 1.7), dist = span * 0.8 + 6;
   controls.target.set(cx, 1.5, cz - 1); camera.position.set(cx - dist * 0.12, dist * 0.5, cz + dist * 0.8); }
 if (q.get('close')) { const [tx, tz, dist] = q.get('close').split(',').map(Number); controls.target.set(tx, 1.5, tz); camera.position.set(tx - dist * 0.25, dist * 0.55, tz + dist); }
 function resize() { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
