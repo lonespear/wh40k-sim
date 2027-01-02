@@ -191,6 +191,19 @@ Pressing either button on a recorded battle relabels both seats of the transcrip
 recorder hooks the engine, so the AI's decisions land on the tape, and a tape labelled `human`
 would have `tools/build_demos.js` cloning the AI.
 
+Two switches change what you watch. Both are off until you tick them, and both are remembered.
+
+- **AI stages**, beside the AI buttons. Off, the AI takes the best-scoring option in front of
+  it each phase. On, it also does three things a player does: a squad in a transport gets out
+  when a charge is in reach and rides until then; a melee unit stands just outside the enemy's
+  reach until it can strike first; and a melee unit in reserve arrives at the end of the
+  opponent's Movement phase by Rapid Ingress. It is `AI.CFG.pvp`, and it can be changed in the
+  middle of a battle. `docs/GLIDEPATH.md` has what it does to results.
+- **Sight between models**, on Battle Setup. Off, the engine draws one sight line between unit
+  centres, as every earlier battle was played. On, sight is between models, one clear line is
+  enough, and only the models that can see the target fire (core rules 06.01, 13.10, 04.02).
+  The rule is fixed when the battle starts and is saved and recorded with it.
+
 ## The Army Builder
 
 Faction, Detachment and Force Disposition are dropdowns; datasheets are filtered by

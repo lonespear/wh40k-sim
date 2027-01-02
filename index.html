@@ -123,6 +123,10 @@
       replayable transcript. It has to be decided now: a transcript is a seed plus every decision
       from the first, so a battle already under way cannot be recorded retrospectively.">
       <input type="checkbox" id="tog-record" checked> Record this battle</label>
+    <label class="inline sm" title="Off: one sight line between unit centres, as every earlier battle was played.
+      On: sight between models -- one clear line between any two is enough, and only the models that can
+      see the target fire (core rules 06.01, 13.10, 04.02). The battle is saved and recorded with its rule.">
+      <input type="checkbox" id="tog-sight"> Sight between models</label>
     <button class="btn primary" id="btn-start-battle">Deploy Armies &rarr;</button>
   </header>
 
@@ -243,6 +247,10 @@
         <span class="tools-sep"></span>
         <button class="btn sm" id="btn-ai-phase" title="The AI plays this phase for both players, then the game moves on">AI phase</button>
         <button class="btn sm" id="btn-ai-auto" title="The AI keeps playing, one phase at a time, until you pause it">AI auto &#9654;</button>
+        <label class="inline sm" title="Off: the AI takes the best-scoring option in front of it each phase.
+          On: it also gets squads out of their transports when a charge is on, holds melee units just outside
+          the enemy's reach until it can strike first, and brings reserves on in the opponent's turn (Rapid Ingress).">
+          <input type="checkbox" id="tog-ai-pvp"> AI stages</label>
       </div>
     </main>
 

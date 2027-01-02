@@ -178,6 +178,11 @@ pinned properly, in `strat_body.js`, and was checked to fail against the pre-fix
                                 #   models on a hand-built table where every answer is worked
                                 #   out on paper, only the models that can see fire, and the
                                 #   default centre ray is untouched by switching it on and off
+    node tests/pvprun.js        # AI switches H8 ride, H9 stage, H10 ingress (and pvp, all
+                                #   three): a squad gets out of its transport when a charge
+                                #   is on, a melee unit stands off, a reserve arrives in the
+                                #   opponent's turn; and a battle with a loaded transport
+                                #   saves and undoes
     node tests/steprun.js       # a battle stepped one AI phase at a time (the game screen's
                                 #   "AI phase" button) ends on the same score, board and
                                 #   dice as one run in a single call; an AI phase undoes

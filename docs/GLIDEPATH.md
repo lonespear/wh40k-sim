@@ -2117,3 +2117,130 @@ the better estimate and it does not make the AI win, which is the 2026-09-11 pat
    each opponent's army rule can be encoded from the source instead of stripped. Each
    needs state the effects table does not have (a roll each round, a target chosen each turn).
 3. The policy, after both. The gains are still in what the AI does not do at all.
+
+## Addendum, 2027-01-01 (evening) — what a real game looks like, three things the AI never did, and transports broken three ways
+
+The ask changed from "who wins" to "does it play like two people": AI against AI, watchable on the
+3D table, as the ground a learned policy is later trained and judged on. A win rate cannot say
+that, so this entry adds the instrument first.
+
+### 1. `tools/playstyle.js`: the shape of a game, beside one real one
+
+It plays the same games `tools/matchup.js` does and reports, per side: what is held in reserve
+and when it arrives, what is embarked and whether it gets out, the round of the first charge and
+how many units charge each turn, how much of an army stands in the open or inside a likely
+charge after its first move, units lost and VP by round, and stratagems used.
+
+The last column is **one** real game between two experienced players, read off its published
+commentary: World Eaters against Adeptus Custodes, both Purge the Foe, "40k in 40m", Play On
+Tabletop, 17 November 2026. It finished 58-57. It is a yardstick for order of magnitude, not a
+distribution; `REF` in the tool says where each number comes from. In that game the melee army
+held its two hammer units off the table, kept its Berzerkers in their Rhino until the turn they
+charged, made no charge in round 1 and three in round 2, used Rapid Ingress, and scored more from
+secondary cards (30) than from the primary (27).
+
+### 2. Transports were broken three ways
+
+1. **In the data.** The engine knows a transport by one sentence ("...has a transport capacity of
+   N ..."). The six-army pack carried the TRANSPORT keyword and not the sentence, so ten Rhinos,
+   Impulsors and rigs were ordinary vehicles and their squads walked. `tools/pack_transports.js`
+   copies the sentence from the compendium; it changed 10 of 81 datasheets and nothing else.
+2. **In the AI.** With the data right, Chop's squad of eleven embarked and **never got out**: no
+   disembark in 12 games of 12. `takeDisembark` tried sixteen spots 1.8" and 2.7" from the
+   transport's centre, a squad that size is wider than that, and `disembarkLegal` refused all
+   sixteen. It is a fault of big squads only: in ten corpus games the 21 embarked squads, which
+   are smaller, made 20 Tactical and 1 Rapid disembark with the switch off, and none was aboard
+   at the end.
+3. **In the engine.** `Game.packUnit` wrote a transport's `cargo` and a passenger's `embarkedIn` as
+   live objects. They point at each other, so the first undo snapshot or autosave taken with
+   anything embarked threw "Converting circular structure to JSON". Found by letting the AI play
+   on the game screen. Packed by uid and re-linked now, as a leader and its bodyguard are.
+
+### 3. H8 `ride`, H9 `stage`, H10 `ingress`, and `pvp` for all three
+
+Per seat, default off, in `js/ai.js`. `tests/pvprun.js`, 46 assertions.
+
+- **H8 `ride`.** A spot that fits, and 18.04 read for what each mode is for: a melee squad takes a
+  Tactical Disembark (before its transport moves, so it may still move and charge) when that puts
+  a likely charge on something worth charging, and rides until then; a shooting squad gets out
+  where it can shoot. A loaded transport is drawn toward what its passengers want to reach.
+- **H9 `stage`.** A melee unit was paid for standing within 12" of a target and charged nothing for
+  standing where an enemy would charge it first. It now weighs the charge it can make next turn
+  (it moves, then charges) against the one each enemy can make on it in between.
+- **H10 `ingress`.** 15.07, which H5 left out for want of "a reason to prefer the opponent's turn".
+  The reason is the charge: arrive in your own Movement phase and the charge is a nine; arrive at
+  the end of theirs and you move first. One melee unit, 1 CP, where its next charge is likely.
+- **A unit's role** is judged by what it deals (`AI.fights`), not by its longest gun. The old test
+  calls a Custodian with a 24" spear a gun unit. H8 to H10 use the new one; nothing older moved.
+
+With every switch off, `tools/matchup.js` prints byte-identical output to the commit before.
+
+### 4. What it did
+
+Chop against each list, 60 games, seed 11, sight between models, `--strip approx`, the pack with its
+transports. Behaviours off, then on for **both** sides, the same seeds.
+
+| Chop against | off | on, both sides | opponent's VP margin, paired |
+|---|---|---|---|
+| Orks (three loaded rigs) | 39-20, 66% [53, 77] | 20-40, **33% [23, 46]** | **+14.9 [+7.1, +22.7]** |
+| Custodes | 38-22, 63% [51, 74] | 33-26, 56% [43, 68] | +7.3 [-7.0, +21.5] |
+| Iron Hands | 35-25, 58% [46, 70] | 40-20, 67% [54, 77] | **-11.5 [-20.4, -2.6]** |
+| World Eaters | 27-32, 46% [34, 58] | 27-33, 45% [33, 58] | +2.5 [-7.4, +12.5] |
+| Imperial Knights | 23-36, 39% [28, 52] | 24-35, 41% [29, 53] | -7.3 [-17.0, +2.4] |
+
+Pooled over the four that are not World Eaters: 56.7% [50, 63] off, **49.2% [43, 55]** on. The
+Orks pairing turns over: an army that exists to deliver squads by transport was being played
+with its squads locked inside.
+
+On the corpus, `node tools/duel.js --heur pvp --games 600 --workers 2 --sight models`:
+
+| | W-L-D | win rate, decisive | total VP differential |
+|---|---|---|---|
+| `pvp` (H8 + H9 + H10) | 311-281-8 | 52.5% [48.5, 56.5] | +2.90 [-0.50, +6.29] |
+| A/A control | 315-278-7 | 53.1% [49.1, 57.1] | +0.31 [-2.93, +3.55] |
+
+**Null.** But read the sample: of the eight lists the duel draws, **one** owns a transport and four
+own a melee unit that can Deep Strike, and the corpus squads already got out of their transports
+(section 2). The duel can see little of H8. H8, H9 and H10 were not duelled singly. **All stay off
+by default**; H8's search for a spot that fits is a repair rather than a heuristic and is the part
+to make a default once a sample with big embarked squads in it says so. (The two A/A controls of today read
+51.1% and 53.1%. Each includes 50; both above it is worth a third run before it is called noise.)
+
+The shape, Chop (A) against Custodes (B), 20 games, beside the real game:
+
+| | off: A, B | on: A, B | real: WE, Custodes |
+|---|---|---|---|
+| embarked after own turn 1 | 0.9, 0 | 0.1, 0 | 1, 0 |
+| arrivals by Rapid Ingress | 0, 0 | 1.0, 1.0 | 1, 1 |
+| first charge, battle round | 1.7, 1.4 | 1.3, 1.2 | 2, 1 |
+| games with a charge in round 1 | 50%, 70% | 75%, 80% | no, yes |
+| inside a likely charge after own turn 1 | 55%, 73% | 46%, 70% | |
+| final VP | 67, 42 | 57, 47 | 57, 58 |
+| mean winning margin | 32 | 27 | 1 |
+
+Two readings. The score now builds the way the real one did. And the opening got **less** like a
+real game, not more: with squads able to leave their transports and units staged to strike, three
+games in four have a charge in round 1, where the real melee army made none. Staging cannot fix
+that, because it starts from where the armies were set up, and both AIs set up at the front of
+their zones (median 15" apart, the morning's entry). **Deployment is the next thing**, and after it
+the secondary cards, which the real players scored 25 and 30 from.
+
+### 5. The sight rule is now a setting of the game
+
+`new Game({ sight: 'models' })`. A game that names a rule carries it through `serialise` and onto
+its recording (`config.sight`), and `tools/build_demos.js` replays under it; `tests/recrun.js`
+holds that a tape replayed under the other rule does not reproduce. A game that names none follows
+`Game.SIGHT`, so `--sight models` on the tools works as it did. `tools/duel.js` takes `--sight` too.
+Battle Setup has a "Sight between models" box and the battle screen an "AI stages" box
+(`AI.CFG.pvp`), both off until ticked. The default is still the centre ray: that decision is
+about this ledger and is not made here.
+
+### What this says to do next
+
+1. **Deployment.** Hammer units back and out of sight, screens forward, measured on
+   `tools/playstyle.js` (charges in round 1) and on the duel.
+2. **The army rules, as written**, from the faction packs in `data/pdf/`.
+3. **Secondary cards as a plan**, not a by-product.
+4. Then the learned policy. `js/env.js` is the environment, `tools/playstyle.js` is the check that
+   what it learns is the game and not an exploit of the simulator, and every item above is
+   something it would otherwise learn to exploit.
