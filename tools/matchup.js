@@ -5,6 +5,7 @@
  *   node tools/matchup.js --file data/chop/armies.json --a chop --b knights_freeblade --games 40
  *   node tools/matchup.js --file data/chop/armies.json --a chop --games 40        chop against every other army in the file
  *   node tools/matchup.js --a chop --games 40 --strip approx                      without the simplified army rules
+ *   node tools/matchup.js --a chop --games 40 --sight models                      sight between models, not unit centres (06.01, 13.10)
  *
  * The armies file holds engine-format datasheets ("defs") and armies that name them, so this
  * tool needs neither the compendium nor the cached tournament corpus. It is the path for a list
@@ -27,6 +28,10 @@ A.games = +A.games; A.seed = +A.seed; A.rounds = +A.rounds;
 
 const E = CTX.engine(['Game', 'FACTIONS', 'MISSIONS', 'DEPLOYMENTS', 'TERRAIN_LAYOUTS', 'AI', 'PRIMARY', 'SECONDARY'], ['data.js', 'engine.js', 'ai.js']);
 const { Game, FACTIONS, MISSIONS, DEPLOYMENTS, TERRAIN_LAYOUTS, AI } = E;
+if (A.sight) {
+  if (A.sight !== 'models' && A.sight !== 'centre') { console.error('--sight takes models or centre'); process.exit(1); }
+  Game.SIGHT = A.sight;
+}
 const pack = JSON.parse(fs.readFileSync(path.join(ROOT, A.file), 'utf8'));
 /* Controls. --strip approx removes every effect that is applied under a stated simplification
    (an army rule played as always on); --strip fx removes every read or encoded effect, which

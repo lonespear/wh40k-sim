@@ -36,14 +36,15 @@
  */
 const path = require('path'), fs = require('fs');
 const ROOT = path.resolve(__dirname, '..');
-const ARG = { a: 'chop', b: null, games: 12, seed: 11, strip: '', heur: '', file: 'data/chop/armies.json' };
+const ARG = { a: 'chop', b: null, games: 12, seed: 11, strip: '', heur: '', sight: '', file: 'data/chop/armies.json' };
 for (let i = 2; i < process.argv.length; i++) { const k = process.argv[i].replace(/^--/, ''); ARG[k] = process.argv[++i]; }
-if (!ARG.b) { console.error('usage: node tools/diagnose.js --a <army> --b <army> [--games 12] [--seed 11] [--strip approx|fx] [--heur name=a|b|both,...]'); process.exit(1); }
+if (!ARG.b) { console.error('usage: node tools/diagnose.js --a <army> --b <army> [--games 12] [--seed 11] [--strip approx|fx] [--heur name=a|b|both,...] [--sight models]'); process.exit(1); }
 const [aKey, bKey] = [ARG.a, ARG.b];
 const GAMES = +ARG.games, SEED = +ARG.seed, STRIP = ARG.strip || '';
 const CTX = require('./engine_ctx.js');
 const E = CTX.engine(['Game', 'FACTIONS', 'MISSIONS', 'DEPLOYMENTS', 'TERRAIN_LAYOUTS', 'AI', 'PRIMARY', 'SECONDARY'], ['data.js', 'engine.js', 'ai.js']);
 const { Game, FACTIONS, MISSIONS, DEPLOYMENTS, TERRAIN_LAYOUTS, AI } = E;
+if (ARG.sight === 'models' || ARG.sight === 'centre') Game.SIGHT = ARG.sight;
 if (!fs.existsSync(path.join(ROOT, ARG.file))) { console.error('no ' + ARG.file + ' -- this tool plays the armies in that file'); process.exit(1); }
 const pack = JSON.parse(fs.readFileSync(path.join(ROOT, ARG.file), 'utf8'));
 for (const k of [aKey, bKey]) if (!pack.armies[k]) { console.error('no army "' + k + '" in ' + ARG.file + '; it has: ' + Object.keys(pack.armies).join(', ')); process.exit(1); }
@@ -166,20 +167,26 @@ for (let i = 0; i < GAMES; i++) {
       // (any of up to 6 of the shooter's derived model positions to any of up to 6 of the target's)
       const pick = u => { const ps = g.modelPoints(u); if (ps.length <= 6) return ps; const o = []; for (let k = 0; k < 6; k++) o.push(ps[Math.floor(k * (ps.length - 1) / 5)]); return o; };
       const at = (u, q) => { const o = Object.create(u); o.x = q.x; o.y = q.y; return o; };
-      let pairs = 0, centre = 0, anyModel = 0;
+      // ...and a third: the engine's own model-to-model rule (Game.SIGHT = 'models'), whichever rule the game is being played under
+      let pairs = 0, centre = 0, anyModel = 0, byRule = 0;
+      const playedUnder = Game.SIGHT;
       for (const u of me) {
         const rw = (u.def.weapons || []).filter(w => w.type === 'R');
         if (!rw.length || g.isEngaged(u)) continue;
         for (const e of foe) {
           if (g.gap(u, e) > reach(u)) continue;
           pairs++;
+          Game.SIGHT = 'models';
+          if (g.hasLos(u, e)) byRule++;
+          Game.SIGHT = 'centre';
           const c = g.hasLos(u, e);
           if (c) { centre++; anyModel++; continue; }
           const pu = pick(u), pe = pick(e);
           if (pu.some(a => pe.some(b => g.hasLos(at(u, a), at(e, b))))) anyModel++;
         }
       }
-      add(r, t + '.pairs', pairs); add(r, t + '.losCentre', centre); add(r, t + '.losAny', anyModel);
+      Game.SIGHT = playedUnder;
+      add(r, t + '.pairs', pairs); add(r, t + '.losCentre', centre); add(r, t + '.losAny', anyModel); add(r, t + '.losRule', byRule);
       add(r, t + '.pot', pot); add(r, t + '.vis', vis); add(r, t + '.cant', cant); add(r, t + '.adv', adv); add(r, t + '.fell', fell);
       add(r, t + '.guns', guns); add(r, t + '.gunsInRange', inRange); add(r, t + '.gunsSee', sees); add(r, t + '.gunsEngaged', engaged);
       add(r, t + '.foeUnits', foe.length); add(r, t + '.foeUnseen', hidden); add(r, t + '.shootPhases', 1);
@@ -203,7 +210,7 @@ for (let i = 0; i < GAMES; i++) {
 
 const f = (x, d = 1) => (x == null ? '-' : (+x).toFixed(d));
 console.log(CTX.boardLine(BOARDS));
-console.log(`${pack.armies[aKey].name} (A) v ${pack.armies[bKey].name} (B): ${nGames} games, seed ${SEED}${STRIP ? ', strip ' + STRIP : ''}${ARG.heur ? ', ' + ARG.heur : ''}`);
+console.log(`${pack.armies[aKey].name} (A) v ${pack.armies[bKey].name} (B): ${nGames} games, seed ${SEED}${STRIP ? ', strip ' + STRIP : ''}${ARG.heur ? ', ' + ARG.heur : ''}${Game.SIGHT !== 'centre' ? ', sight ' + Game.SIGHT : ''}`);
 console.log(`A won ${perGame.filter(x => x.vp[0] > x.vp[1]).length}, B won ${perGame.filter(x => x.vp[1] > x.vp[0]).length}; ` +
             `set-up gap from B's units to nearest A unit: closest ${f(perGame.reduce((s, x) => s + x.setupGapMin, 0) / nGames)}" median ${f(perGame.reduce((s, x) => s + x.setupGapMedian, 0) / nGames)}"; ` +
             `A's first charge lands in round ${f(perGame.filter(x => x.firstChargeRound).reduce((s, x) => s + x.firstChargeRound, 0) / Math.max(1, perGame.filter(x => x.firstChargeRound).length), 2)} on average`);
@@ -222,8 +229,8 @@ for (const r of Object.keys(R).sort()) { const x = R[r], sp = x['B.shootPhases']
   console.log(` round ${r}: in range ${f((x['B.pot'] || 0) / sp)} | in sight ${f((x['B.vis'] || 0) / sp)} | dealt ${f((x['B.shoot.w'] || 0) / n)} | cannot shoot ${f((x['B.cant'] || 0) / sp)} (advanced ${f((x['B.adv'] || 0) / sp)}, fell back ${f((x['B.fell'] || 0) / sp)})`); }
 console.log('\nIs the AI\'s damage estimate right? Every volley and swing in these games: what ai.js expected, that capped at the wounds the target had, and what came off');
 for (const k of Object.keys(CAL).sort()) { const c = CAL[k]; console.log(`  ${k.padEnd(48)} n=${String(c.n).padStart(4)}  expected ${f(c.exp / c.n, 2)}  capped ${f(c.expCap / c.n, 2)}  actual ${f(c.got / c.n, 2)}  actual/capped ${f(c.got / Math.max(1e-9, c.expCap), 2)}`); }
-for (const t of ['B', 'A']) { let p = 0, c = 0, a = 0; for (const r of Object.keys(R)) { p += R[r][t + '.pairs'] || 0; c += R[r][t + '.losCentre'] || 0; a += R[r][t + '.losAny'] || 0; }
-  console.log(`\nLine of sight for side ${t}'s guns, every (gun unit, enemy in range) pair at the start of its shooting phases: ${p} pairs; the engine's centre-to-centre ray sees ${f(100 * c / Math.max(1, p), 0)}%; any-model-to-any-model would see ${f(100 * a / Math.max(1, p), 0)}%`); }
+for (const t of ['B', 'A']) { let p = 0, c = 0, a = 0, m = 0; for (const r of Object.keys(R)) { p += R[r][t + '.pairs'] || 0; c += R[r][t + '.losCentre'] || 0; a += R[r][t + '.losAny'] || 0; m += R[r][t + '.losRule'] || 0; }
+  console.log(`\nLine of sight for side ${t}'s guns, every (gun unit, enemy in range) pair at the start of its shooting phases: ${p} pairs; the engine's centre-to-centre ray sees ${f(100 * c / Math.max(1, p), 0)}%; any-model-to-any-model would see ${f(100 * a / Math.max(1, p), 0)}%; the engine's model-to-model rule (--sight models) sees ${f(100 * m / Math.max(1, p), 0)}%`); }
 console.log(`\nA's charges: ${CH.length} over ${nGames} games. Where the charger STARTED its turn, measured to the unit it then charged: ` +
   `quartiles ${f(q(CH, .25))}" / ${f(q(CH, .5))}" / ${f(q(CH, .75))}"; from beyond 12": ${f(100 * CH.filter(d => d > 12).length / Math.max(1, CH.length), 0)}%; points of the unit charged, median ${f(q(CHPTS, .5), 0)}`);
 console.log(`B units inside 12" of an A melee unit at the start of A's move, by round: ` + Object.keys(R).sort().map(r => `${r}: ${f((R[r]['B.in12'] || 0) / Math.max(1, R[r]['B.liveAtAMove'] || 1) * 100, 0)}% (inside move+12": ${f((R[r]['B.inThreat'] || 0) / Math.max(1, R[r]['B.liveAtAMove'] || 1) * 100, 0)}%)`).join('  '));

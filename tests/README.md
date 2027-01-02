@@ -174,6 +174,10 @@ pinned properly, in `strat_body.js`, and was checked to fail against the pre-fix
     node tests/airun.js         # the AI opponent: legal play, and it beats random
     node tests/h67run.js        # AI switches H6 (standoff from where a charger can reach) and
                                 #   H7 (damage beyond one model's wounds is lost): the arithmetic
+    node tests/sightrun.js      # Game.SIGHT = 'models' (06.01, 04.02, 13.10): sight between
+                                #   models on a hand-built table where every answer is worked
+                                #   out on paper, only the models that can see fire, and the
+                                #   default centre ray is untouched by switching it on and off
     node tests/steprun.js       # a battle stepped one AI phase at a time (the game screen's
                                 #   "AI phase" button) ends on the same score, board and
                                 #   dice as one run in a single call; an AI phase undoes
