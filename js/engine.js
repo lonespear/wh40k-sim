@@ -277,6 +277,11 @@ class Game {
     this.w = size.w; this.h = size.h;
     this.pointsLimit = cfg.size;
     this.maxRounds = cfg.rounds || 5;
+    /* 06.01 — which sight rule this game is played under. Named here, it belongs to the game:
+       it is saved with it (serialise) and recorded with it (js/record.js), so a battle played
+       under sight between models replays under it. Left out, the game follows Game.SIGHT,
+       which is how the headless tools choose one for a whole run. */
+    if (cfg.sight === 'models' || cfg.sight === 'centre') this.sight = cfg.sight;
 
     // 12.04 fight-sequence state, re-stamped by fightOrder() each phase
     this.fightStep = 'done'; this.fightTurn = 0; this.fightPassed = [false, false];
@@ -647,9 +652,18 @@ class Game {
     if (u.leaders && u.leaders.length) p.leaderUids = u.leaders.map(l => l.uid);
     if (u.attachedTo) p.attachedToUid = u.attachedTo.uid;
     delete p.leaders; delete p.attachedTo;
+    /* 18 — a transport points at its passengers and each passenger points back, which is a
+       circle JSON cannot write. Left as live objects, the first undo snapshot or autosave
+       taken while anything was embarked threw "Converting circular structure to JSON": no
+       undo, no save, and on the game screen no AI phase, for any battle with a loaded
+       transport. Packed by uid and re-linked, exactly as a leader and its bodyguard are. */
+    if (u.embarkedIn) p.embarkedInUid = u.embarkedIn.uid;
+    if (u.cargo && u.cargo.length) p.cargoUids = u.cargo.map(c => c.uid);
+    delete p.embarkedIn; delete p.cargo;
     // derived caches — recomputed on demand, and `_pts` would otherwise put a
     // point per model into every autosave
-    delete p._pts; delete p._ptKey; delete p._aiThreat;
+    delete p._pts; delete p._ptKey; delete p._aiThreat; delete p._aiFights;
+    delete p._spC; delete p._spF;                       // sight points (Game.SIGHT = 'models')
     delete p._fpR; delete p._fpF; delete p._fpA; delete p._c; delete p._s;
     return p;
   }
@@ -670,6 +684,12 @@ class Game {
       const host = by.get(u.attachedToUid);
       if (host) u.attachedTo = host; else delete u.attachedTo;
       delete u.leaderUids; delete u.attachedToUid;
+      // 18 — transports and their passengers, both directions
+      const ride = by.get(u.embarkedInUid);
+      if (ride) u.embarkedIn = ride; else delete u.embarkedIn;
+      const riders = (u.cargoUids || []).map(id => by.get(id)).filter(Boolean);
+      if (riders.length) u.cargo = riders; else delete u.cargo;
+      delete u.embarkedInUid; delete u.cargoUids;
     }
   }
 
@@ -1249,7 +1269,7 @@ class Game {
     if (this.isHidden(b) && this.gap(a, b) > Game.DETECTION_RANGE) return false;
 
     // 06.01 / 13.10 between MODELS rather than between unit centres — opt-in, see below
-    if (Game.SIGHT === 'models') return this.sightCount(a, b, false) > 0;
+    if (this.sightRule() === 'models') return this.sightCount(a, b, false) > 0;
 
     for (const area of this.areas) {
       if (!this.isObscuring(area)) continue;
@@ -1305,13 +1325,16 @@ class Game {
 
      OFF BY DEFAULT, because every recorded game and every number in
      GLIDEPATH was produced with the centre ray and a different sight rule is
-     a different game. It is a static, not a game option: a recording and a
-     save do not carry it yet, so it is for the headless tools
-     (`--sight models` on tools/matchup.js and tools/diagnose.js) until they
-     do. What it does to results is in GLIDEPATH, 2027-01-01 (later).
+     a different game. A game can name its own rule (`new Game({ sight })`,
+     the Battle Setup screen), and then carries it through a save and a
+     recording; one that names none follows this static, which is what
+     `--sight models` on the headless tools sets. What it does to results is
+     in GLIDEPATH, 2027-01-01 (later).
      ===================================================================== */
-  static SIGHT = 'centre';        // 'centre' | 'models'
+  static SIGHT = 'centre';        // 'centre' | 'models' — the default for a game that names none
   static SIGHT_CAP = 9;           // sight points per unit when asking "can it see at all"
+  /** The rule THIS game is played under. */
+  sightRule() { return this.sight || Game.SIGHT; }
 
   /** Everything that stops a line: obscuring areas and dense features, boxed. */
   sightBlockers() {
@@ -1433,7 +1456,7 @@ class Game {
    * since it asks for every square it considers standing on.
    */
   sightShare(a, b, full) {
-    if (Game.SIGHT !== 'models') return this.hasLos(a, b) ? 1 : 0;
+    if (this.sightRule() !== 'models') return this.hasLos(a, b) ? 1 : 0;
     if (this.isHidden(b) && this.gap(a, b) > Game.DETECTION_RANGE) return 0;   // 13.09
     if (Math.max(1, a.models | 0) === 1) return this.sightCount(a, b, false) > 0 ? 1 : 0;
     const P = this.sightPoints(a, !!full);
@@ -4293,7 +4316,7 @@ class Game {
       (indirectShoot && weapons.some(w => hasKw(w, 'Indirect Fire'))));
 
     // 04.02 under Game.SIGHT = 'models': only the models that can see the target fire
-    const share = (!isMelee && !indirectShoot && Game.SIGHT === 'models') ? this.sightShare(att, tgt, true) : null;
+    const share = (!isMelee && !indirectShoot && this.sightRule() === 'models') ? this.sightShare(att, tgt, true) : null;
 
     for (const w of weapons) {
       // 24 [ONE SHOT] — this weapon may only be used once per battle.
@@ -5145,6 +5168,8 @@ class Game {
          middle of a replay silently forks it. */
       seed: this.seed,
       rngState: (this.rand && this.rand.getState) ? this.rand.getState() : null,
+      // the sight rule in force, so a resumed battle is not quietly played under the other one
+      sight: this.sightRule(),
       /* The secondary DECK, not just the hand. deserialise used to rebuild it as
          `[SECONDARIES.slice(), SECONDARIES.slice()]` -- unshuffled and full --
          so resuming a battle silently reset which cards were left and in what

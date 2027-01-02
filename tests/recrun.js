@@ -226,5 +226,41 @@ console.log('== tools/build_demos.js agrees, end to end ==');
   ok(!/UNEXPECTED/.test(out), 'and no unexpected-unmatched actions');
 }
 
+console.log('== the tape carries the sight rule (06.01), and a replay needs it ==');
+{
+  const record = sight => {
+    const g = new Game({ size: 2000, rounds: 5, seed: CFG.seed, sight,
+                         missionId: CFG.missionId, deployId: CFG.deployId, layoutId: CFG.layoutId,
+                         armies: [mk('Orks'), mk('Tyranids')] });
+    REC.start(g, { drivers: ['ai', 'ai'], armies: [mk('Orks'), mk('Tyranids')],
+                   datasheets: [FACTIONS['Orks'], FACTIONS['Tyranids']] });
+    AI.deployAll(g); AI.playGame(g);
+    return { g, tape: REC.stop() };
+  };
+  const replay = (tape, sight) => {
+    const g = new Game({ size: 2000, rounds: tape.config.maxRounds || 5, seed: tape.seed, sight,
+                         missionId: tape.config.missionId, deployId: tape.config.deployId, layoutId: tape.config.layoutId,
+                         armies: [JSON.parse(JSON.stringify(tape.armies[0])), JSON.parse(JSON.stringify(tape.armies[1]))] });
+    let refused = 0;
+    for (const a of tape.actions) {
+      if (a.before && a.before.rng != null && g.rand && g.rand.setState) g.rand.setState(a.before.rng);
+      const err = apply(g, a);
+      if (typeof err === 'string' && err) refused++;
+    }
+    return { g, refused };
+  };
+  ok(A.tape.config.sight === 'centre', 'a battle that names no rule is recorded as the centre ray', A.tape.config.sight);
+  const M = record('models');
+  ok(M.tape.config.sight === 'models' && M.g.sightRule() === 'models', 'a battle played under sight between models says so on its tape');
+  ok(print(M.g) !== print(A.g), 'and it is a different battle from the same seed under the centre ray');
+  const same = replay(M.tape, M.tape.config.sight);
+  ok(same.refused === 0 && print(same.g) === print(M.g), 'replayed under its own rule: no refusals, identical final state', same.refused + ' refused');
+  const wrong = replay(M.tape, 'centre');
+  ok(wrong.refused > 0 || print(wrong.g) !== print(M.g), 'replayed under the other rule it does not reproduce, which is why the tape has to say',
+     wrong.refused + ' refused');
+  const saved = Game.deserialise(M.g.serialise());
+  ok(saved.sightRule() === 'models', 'a save keeps the rule too');
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

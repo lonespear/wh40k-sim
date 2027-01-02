@@ -154,6 +154,8 @@ const REC = (() => {
         deployId: g.deployMap && g.deployMap.id,
         layoutId: g.layout && g.layout.id,
         armyNames: g.armyNames.slice(),
+        // 06.01 — the sight rule the battle was played under; a replay must use the same one
+        sight: g.sightRule ? g.sightRule() : 'centre',
       },
       /* WHO DROVE EACH SEAT. The whole point of the corpus is to clone a HUMAN,
          and until now a transcript did not say whether one was involved: the

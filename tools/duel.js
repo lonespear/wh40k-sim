@@ -4,6 +4,7 @@
  *
  *   node tools/duel.js --games 200
  *   node tools/duel.js --games 200 --heur off      # A/A control: should be ~50%
+ *   node tools/duel.js --games 600 --heur pvp --sight models   # under sight between models (06.01)
  *
  * WHY A DUEL AND NOT A WIN RATE AGAINST THE CORPUS. `tools/rank_lists.js`
  * measures lists with the AI held fixed. This measures the AI with the lists
@@ -28,11 +29,11 @@ const { execFile } = require('child_process');
 
 function args() {
   const a = { games: 100, lists: 8, perFaction: 2, seed: 1, heur: 'missionAware',
-              boards: 'published', rounds: 5, workers: 1, shard: null, mode: 'true' };
+              boards: 'published', rounds: 5, workers: 1, shard: null, mode: 'true', sight: 'centre' };
   const v = process.argv.slice(2);
   for (let i = 0; i < v.length; i++) {
     const k = v[i].replace(/^--?/, '');
-    if (k === 'heur' || k === 'boards' || k === 'shard' || k === 'mode') a[k] = v[++i];
+    if (k === 'heur' || k === 'boards' || k === 'shard' || k === 'mode' || k === 'sight') a[k] = v[++i];
     else if (k in a) a[k] = +v[++i];
   }
   return a;
@@ -52,6 +53,7 @@ function wilson(k, n, z = 1.96) {
   if (!pool) { console.error('no data/meta/lists.json — run: python tools/fetch_meta_lists.py'); process.exit(1); }
   const E = makeCtx();
   const { Game, MISSIONS, DEPLOYMENTS, TERRAIN_LAYOUTS, AI } = E;
+  if (A.sight === 'models') Game.SIGHT = 'models';
   const BOARDS = CTX.boardSet(TERRAIN_LAYOUTS, A.boards);
 
   const picked = sample(pool, A.lists, A.perFaction);
@@ -63,7 +65,8 @@ function wilson(k, n, z = 1.96) {
                                         : 'A/A control (both seats identical)'}`);
   if (!A.shard) {
     console.log(`  ${built.length} lists, ${A.games} games, ` +
-                `boards: ${BOARDS.length} (${BOARDS.filter(b => b.published).length} published)`);
+                `boards: ${BOARDS.length} (${BOARDS.filter(b => b.published).length} published)` +
+                (A.sight === 'models' ? ', sight between models' : ''));
     console.log(`  primaries: real cards for ${built.filter(b => b.disp).length} of ${built.length} lists\n`);
   }
 
@@ -77,7 +80,7 @@ function wilson(k, n, z = 1.96) {
         [__filename, '--shard', (k + 1) + '/' + A.workers, '--games', String(A.games),
          '--lists', String(A.lists), '--perFaction', String(A.perFaction),
          '--seed', String(A.seed), '--heur', String(A.heur), '--boards', String(A.boards),
-         '--rounds', String(A.rounds), '--mode', String(A.mode)],
+         '--rounds', String(A.rounds), '--mode', String(A.mode), '--sight', String(A.sight)],
         { cwd: CTX.ROOT, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 },
         (e, out) => e ? rej(e) : res(out)))));
     const tot = outs.map(o => JSON.parse(o)).reduce((a, b) => ({

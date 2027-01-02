@@ -217,6 +217,26 @@ const AI = (() => {
     return t;
   }
 
+  /**
+   * Does this unit do its work in melee? Judged on what it deals, not on whether it owns a gun.
+   * isMeleeUnit below says "longest range 12 or less", which calls a Custodian with a 24" spear
+   * a gun unit and sends a whole melee army to stand off. H8-H10 ask this instead; the older
+   * terms keep the older test so that nothing measured with them moves.
+   */
+  function fights(g, u) {
+    if (u._aiFights != null) return u._aiFights;
+    const dummy = { def: { t: 5, sv: 3, inv: 0, kw: [], abilities: [], fnp: 0, w: 2, models: 5 },
+                    models: 5, groups: null, x: u.x, y: u.y, radius: 1, owner: 1 - u.owner };
+    let m = 0, r = 0;
+    try { for (const w of g.meleeLoadout(u, null)) m += weaponDamage(g, u, dummy, w, true); } catch (e) { /* ignore */ }
+    for (const w of (u.def.weapons || [])) {
+      if (w.type !== 'R') continue;
+      try { r += weaponDamage(g, u, dummy, w, false); } catch (e) { /* ignore */ }
+    }
+    u._aiFights = (Number.isFinite(m) ? m : 0) >= (Number.isFinite(r) ? r : 0) && m > 0;
+    return u._aiFights;
+  }
+
   /** What a unit is worth to destroy: what it can do, plus what it holds. */
   function killValue(g, u) {
     return threat(g, u) * 2 + g.unitOC(u) * 1.5 + 1;
@@ -276,6 +296,56 @@ const AI = (() => {
     const m = CFG.standoff;
     return Array.isArray(m) ? !!m[p] : !!m;
   }
+  const seatOn = k => p => { const m = CFG[k]; return Array.isArray(m) ? !!m[p] : !!m; };
+  /* `pvp` is all three at once: what tools/duel.js needs to measure them together, and what
+     the game screen's "AI plays" control sets. */
+  const pvpOn = seatOn('pvp');
+  const rideOn = p => seatOn('ride')(p) || pvpOn(p);
+  const stageOn = p => seatOn('stage')(p) || pvpOn(p);
+  const ingressOn = p => seatOn('ingress')(p) || pvpOn(p);
+
+  /* ==================================================================
+     H8, H9, H10 — THREE THINGS A PERSON DOES THAT THIS POLICY DID NOT
+     ------------------------------------------------------------------
+     tools/playstyle.js measures the SHAPE of a game rather than who won it,
+     and sets it beside one real game between two experienced players
+     (World Eaters against Custodes, both Purge the Foe, televised November
+     2026). Three differences were not matters of degree. They were things
+     the policy never did at all, which is where the 2026-09-11 addendum
+     said the gains would be.
+
+     H8 `ride`. A BIG squad put in a transport never got out. takeDisembark
+     tried sixteen spots 1.8" and 2.7" from the transport's centre; a
+     squad of eleven has a footprint wider than that, so every spot
+     overlapped the hull, disembarkLegal refused all sixteen, and the
+     Berzerkers rode the Rhino for five rounds. (Squads of five fit, and
+     in the corpus they did get out.) H8 finds a spot that fits,
+     and decides WHEN by the mode 18.04 offers: a melee squad gets out
+     before its transport moves (Tactical: it may still move and charge)
+     and only when that walk puts a charge in reach, so until then it
+     rides; a shooting squad gets out where it can shoot. The transport
+     is drawn toward what its passengers want to reach.
+
+     H9 `stage`. A melee unit was paid for standing inside 12" of
+     something it could hurt and charged NOTHING for standing where that
+     thing, or its friends, would charge it first -- only gun units paid
+     for that. So it walked into the countercharge the header of this file
+     admits to. H9 gives a melee unit the two numbers a player weighs when
+     a charge is not on this turn: the chance it reaches a target NEXT turn
+     (it moves, then charges) and the chance each enemy reaches IT in
+     between. Standing just outside their reach and inside its own is what
+     staging is.
+
+     H10 `ingress`. 15.07 Rapid Ingress was one of the five stratagems H5
+     left out, "because it would need a reason to prefer the opponent's
+     turn". The reason is the charge: a unit that arrives in its own
+     Movement phase is 8" from everything and cannot move again, so its
+     charge is a nine on 2D6; one that arrives at the end of the
+     opponent's Movement phase moves in its own turn and charges at the
+     odds everything else does. H10 brings a melee unit on that way when
+     there is a point to spend and a landing spot worth having.
+
+     All three are per seat and default OFF, measured the usual way. */
 
   /* ==================================================================
      H6 — STANDOFF MEASURED FROM WHERE THE ENEMY CAN GET TO
@@ -415,6 +485,7 @@ const AI = (() => {
   function takeReactions(g, p) {
     if (!stratOn(p)) return;
     if (g.phase === 'movement') {
+      if (ingressOn(p)) takeIngress(g, p);            // H10, 15.07
       // 15.09 — a free round of shooting at something that just moved up.
       const pick = bestGunPair(g, p, 24, u => g.isEngaged(u) || u.def.kw.includes('TITANIC'));
       if (pick && pick.v > 0.15 && g.hasLos(pick.u, pick.t))
@@ -544,9 +615,26 @@ const AI = (() => {
      ray, a fraction under Game.SIGHT = 'models', where a squad with two models
      round a corner fires two models' worth. The capped form is used here
      because posScore asks it of every square against every enemy. */
-  const sightModels = () => typeof Game !== 'undefined' && Game.SIGHT === 'models';
-  const seeShare = (g, a, b) => (sightModels() && g.sightShare) ? g.sightShare(a, b, false)
+  const sightModels = g => (g && g.sightRule) ? g.sightRule() === 'models'
+                                                : (typeof Game !== 'undefined' && Game.SIGHT === 'models');
+  const seeShare = (g, a, b) => (sightModels(g) && g.sightShare) ? g.sightShare(a, b, false)
                                                                 : (g.hasLos(a, b) ? 1 : 0);
+
+  const DISEMBARK = 3;            // 18.04, rapid and tactical
+  const STAGE_NEXT = 0.45;        // a charge next turn is worth less than one now: they move first
+  const STAGE_RISK = 0.6;         // being charged, against charging (0.8) -- they strike first, we strike back
+  /** The damage model asked about a unit that is not on the table (embarked, or in reserve). */
+  function safeDamage(g, a, b, ws, melee) {
+    let d = 0;
+    try { d = damage(g, a, b, ws, melee); } catch (err) { d = 0; }
+    return Number.isFinite(d) ? d : 0;
+  }
+  /** A passenger's melee into an enemy, worked out once a phase (it is not in T.mine while it rides). */
+  function cargoMelee(g, T, c, e) {
+    const m = T.cargo || (T.cargo = new Map()), k = c.uid + '>' + e.uid;
+    if (!m.has(k)) m.set(k, safeDamage(g, c, e, g.meleeLoadout(c, null, e), true));
+    return m.get(k);
+  }
 
   /* ----------------------------------------------------------- movement */
   /**
@@ -606,8 +694,43 @@ const AI = (() => {
         s -= taken;
       }
 
+      /* H8 -- a transport goes where its passengers want to get out: within a
+         disembark (3"), a move and a likely charge of something they can hurt. */
+      if (u.cargo && u.cargo.length && rideOn(p)) {
+        for (const c of u.cargo) {
+          if (c.dead || !fights(g, c)) continue;
+          for (const e of T.foes) {
+            const dm = cargoMelee(g, T, c, e);
+            if (!dm) continue;
+            const odds = reachOdds(Math.max(0, g.gap(u, e) - DISEMBARK), c.def.m || 6);
+            if (odds) s += Math.min(dm / Math.max(1, remainingWounds(e)), 1) * killValue(g, e) * odds * 0.5;
+          }
+        }
+      }
+
       // melee units want to be inside a plausible charge, not just close
-      if (isMeleeUnit(g, u)) {
+      if (stageOn(p) && fights(g, u)) {
+        /* H9. `now` is the old term: a charge this turn. `next` is the charge
+           after one more move. `their` is the same question asked of the
+           enemy, and it is only charged for the part of the time we are not
+           already on them. */
+        for (const e of T.foes) {
+          const gp = g.gap(u, e);
+          const dm = look(T.melee, u, e);
+          const now = (dm && gp <= 12) ? (gp <= 5 ? 1 : gp <= 7 ? 0.7 : gp <= 9 ? 0.35 : 0.12) : 0;
+          if (dm) {
+            const worth = Math.min(dm / Math.max(1, remainingWounds(e)), 1) * killValue(g, e);
+            if (now) s += worth * now * 0.8;
+            const next = reachOdds(gp, u.def.m || 6);
+            if (next > now) s += worth * (next - now) * 0.8 * STAGE_NEXT;
+          }
+          const back = look(T.incomingMelee, e, u);
+          if (back) {
+            const their = reachOdds(gp, e.def.m || 6);
+            if (their) s -= Math.min(back / Math.max(1, remainingWounds(u)), 1) * killValue(g, u) * their * (1 - now) * STAGE_RISK;
+          }
+        }
+      } else if (isMeleeUnit(g, u)) {
         for (const e of T.foes) {
           const gp = g.gap(u, e);
           if (gp > 12) continue;
@@ -845,7 +968,7 @@ const AI = (() => {
         for (const [t, ws] of seen) {
           let dm = damage(g, u, t, ws, false);
           // 04.02 — under model-to-model sight only the models that can see it fire
-          const share = (ty !== 'indirect' && sightModels()) ? g.sightShare(u, t, true) : 1;
+          const share = (ty !== 'indirect' && sightModels(g)) ? g.sightShare(u, t, true) : 1;
           dm *= share;
           const rw = Math.max(1, remainingWounds(t));
           const prior = committed ? (committed.get(t.uid) || 0) : 0;
@@ -1090,7 +1213,8 @@ const AI = (() => {
      TURNING THIS ON MOVES THE BASELINE. Any batch number taken before
      2026-09-11 was measured against an opponent that spent no CP at all. */
   const CFG = { reserveShare: 0.33, missionAware: false, focusFire: false,
-                stratagems: true, standoff: false, modelCap: false };
+                stratagems: true, standoff: false, modelCap: false,
+                ride: false, stage: false, ingress: false, pvp: false };
 
   /**
    * 20.01 / 24.09 — decide what to hold back, before anything is deployed.
@@ -1131,7 +1255,20 @@ const AI = (() => {
   function takeReserves(g, p) {
     // ai.js does not assume the engine's globals are in scope (see line ~150)
     const SAFE = (typeof Game !== 'undefined' && Game.RESERVE_SAFE) || 8;
+    /* H10 -- in round 2 the player who goes first has the opponent's Movement
+       phase still to come, so its best melee unit waits for Rapid Ingress there
+       and charges in round 3 on a full move. Anything still off the table in
+       its own round-3 Movement phase comes on, because 20.04 destroys what has
+       not arrived by the end of that round. */
+    let held = null;
+    if (ingressOn(p) && g.round === 2 && g.firstPlayer === p && (g.cp[p] || 0) >= 1) {
+      for (const x of g.units) {
+        if (x.owner !== p || !g.canIngress(x) || g.isAircraft(x) || !fights(g, x)) continue;
+        if (!held || killValue(g, x) > killValue(g, held)) held = x;
+      }
+    }
     for (const u of g.units.filter(x => x.owner === p && g.canIngress(x))) {
+      if (u === held) continue;
       let best = null;
       const consider = (x, y) => {
         if (g.ingressLegal(u, x, y)) return;
@@ -1221,6 +1358,7 @@ const AI = (() => {
    * stay aboard, which is what keeps them alive on the way across.
    */
   function takeDisembark(g, p) {
+    if (rideOn(p)) return takeDisembarkRide(g, p);
     for (const u of g.units) {
       if (u.owner !== p || u.dead || u.merged || !u.embarkedIn) continue;
       const mode = g.disembarkMode(u);
@@ -1246,6 +1384,128 @@ const AI = (() => {
     }
   }
 
+  /**
+   * H8 -- 18.04 read for what each mode is FOR.
+   *
+   *   Tactical (the transport has not moved): the squad sets up within 3" and
+   *     may then move and charge. This is the delivery. A melee squad takes it
+   *     when that walk puts a likely charge on something worth charging.
+   *   Rapid (the transport has moved): no charge this turn. Worth it for a
+   *     squad that shoots, or to stand on an objective late in the game.
+   *   Combat: battle-shocked and no charge. Never chosen.
+   *
+   * Otherwise the squad rides, which is what keeps it alive on the way.
+   */
+  function takeDisembarkRide(g, p) {
+    const foes = g.live(1 - p).filter(e => !g.isAircraft(e));
+    for (const u of g.units) {
+      if (u.owner !== p || u.dead || u.merged || !u.embarkedIn) continue;
+      const mode = g.disembarkMode(u);
+      if (!mode || mode === 'combat') continue;
+      const t = u.embarkedIn, melee = fights(g, u), walk = mode === 'tactical' ? (u.def.m || 6) : 0;
+
+      let aim = null;
+      if (melee) {
+        if (mode === 'tactical') {
+          for (const e of foes) {
+            const odds = reachOdds(Math.max(0, g.gap(t, e) - DISEMBARK), u.def.m || 6);
+            if (odds < 0.5) continue;
+            const out = safeDamage(g, u, e, g.meleeLoadout(u, null, e), true);
+            const back = safeDamage(g, e, u, g.meleeLoadout(e, null, u), true);
+            const v = (Math.min(out / Math.max(1, remainingWounds(e)), 1) * killValue(g, e)
+                     - Math.min(back / Math.max(1, remainingWounds(u)), 1) * killValue(g, u) * 0.5) * odds;
+            if (v > 0.5 && (!aim || v > aim.v)) aim = { v, e };
+          }
+        }
+      } else {
+        for (const e of foes) {
+          const d = g.gap(t, e);
+          if (d <= reach(u) + DISEMBARK + walk && (!aim || d < aim.d)) aim = { d, e };
+        }
+      }
+      // an objective to stand on: a shooting squad any time, a melee squad once the game is being decided
+      let ground = null;
+      if (!aim && (!melee || g.round >= 4)) {
+        for (const o of g.objectives) {
+          if (o.razed) continue;
+          const d = g.gapToArea(t, o.area);
+          if (d <= DISEMBARK + walk && (!ground || d < ground.d)) ground = { d, o };
+        }
+      }
+      if (!aim && !ground) continue;
+
+      /* Somewhere that FITS. The old search stood the squad's centre inside the
+         transport; walk outward along each bearing until the engine accepts. */
+      const goal = aim ? aim.e : ground.o;
+      let best = null;
+      for (let i = 0; i < 24; i++) {
+        const a = (i / 24) * Math.PI * 2;
+        for (let r = 1; r <= 9; r += 0.5) {
+          const x = t.x + Math.cos(a) * r, y = t.y + Math.sin(a) * r;
+          if (g.disembarkLegal(u, x, y, mode)) continue;
+          const d = Math.hypot(x - goal.x, y - goal.y);
+          if (!best || d < best.d) best = { d, x, y };
+          break;                                   // the nearest legal spot on this bearing is the one within 3"
+        }
+      }
+      if (best) g.disembark(u, best.x, best.y);
+    }
+  }
+
+  /**
+   * H10 -- 15.07 Rapid Ingress, at the end of the opponent's Movement phase.
+   *
+   * One melee unit from reserve, set down where its charge NEXT turn is likely
+   * and where as little as possible can see it or reach it first. Returns true
+   * if a unit arrived.
+   */
+  function takeIngress(g, p) {
+    if (g.round < 2 || (g.cp[p] || 0) < 1) return false;
+    const waiting = g.units.filter(u => u.owner === p && !u.dead && !u.merged && u.inReserve &&
+                                        !u.embarkedIn && !g.isAircraft(u) && fights(g, u));
+    if (!waiting.length) return false;
+    const foes = g.live(1 - p).filter(e => !g.isAircraft(e));
+    if (!foes.length) return false;
+    let best = null;
+    for (const u of waiting) {
+      if (g.canStratagem('ingress', p, { unit: u })) continue;
+      const out = new Map(), back = new Map(), shot = new Map();
+      const ox = u.x, oy = u.y;
+      // a unit in reserve is nowhere; give the damage model a position to measure from while it is asked
+      u.x = g.w / 2; u.y = g.h / 2;
+      try {
+        for (const e of foes) {
+          out.set(e, safeDamage(g, u, e, g.meleeLoadout(u, null, e), true));
+          back.set(e, safeDamage(g, e, u, g.meleeLoadout(e, null, u), true));
+          shot.set(e, safeDamage(g, e, u, (e.def.weapons || []).filter(w => w.type === 'R'), false));
+        }
+      } finally { u.x = ox; u.y = oy; }
+      const rw = Math.max(1, remainingWounds(u)), kv = killValue(g, u);
+      const consider = (x, y) => {
+        if (g.ingressLegal(u, x, y)) return;
+        u.x = x; u.y = y;
+        let s = 0;
+        try {
+          for (const e of foes) {
+            const gp = g.gap(u, e);
+            const mine = reachOdds(gp, u.def.m || 6);
+            if (mine && out.get(e)) s += Math.min(out.get(e) / Math.max(1, remainingWounds(e)), 1) * killValue(g, e) * mine;
+            // they still have this turn's Shooting and Charge phases, and it is standing 8" away
+            const need = Math.ceil(gp - ((typeof Game !== 'undefined' && Game.ENGAGEMENT_RANGE) || 2));
+            const their = need <= 2 ? 1 : need > 12 ? 0 : TWO_D6[need];
+            if (their && back.get(e)) s -= Math.min(back.get(e) / rw, 1) * kv * their * STAGE_RISK;
+            if (shot.get(e) && gp <= reach(e) && seeShare(g, e, u)) s -= Math.min(shot.get(e) / rw, 1) * kv * 0.42;
+          }
+        } finally { u.x = ox; u.y = oy; }
+        if (!best || s > best.s) best = { s, u, x, y };
+      };
+      for (let i = 0; i < 300; i++) consider(g.rand() * g.w, g.rand() * g.h);
+    }
+    if (!best || best.s <= 0.5) return false;
+    if (g.useStratagem('ingress', p, { unit: best.u })) return false;
+    return !g.ingress(best.u, best.x, best.y);
+  }
+
   /* ---------------------------------------------------------- the phase */
   /**
    * Play the current phase for the sides this AI controls (default: whoever is
@@ -1257,7 +1517,7 @@ const AI = (() => {
    */
   function takePhase(g, sides) {
     const mine = sides || [g.activePlayer];
-    g.units.forEach(u => { u._aiThreat = null; });
+    g.units.forEach(u => { u._aiThreat = null; u._aiFights = null; });
     const p = g.activePlayer;
     /* Reactions belong to whichever of our seats is NOT the active player, and
        they run after the active player has acted -- Fire Overwatch's window is
@@ -1333,7 +1593,7 @@ const AI = (() => {
            CFG, candidates,
            damage, weaponDamage, threat, killValue, objWeight, posScore,
            buildTables, remainingWounds, avgDice, woundOn, reach, isMeleeUnit,
-           avgCapped, reachOdds, zoneGap };
+           avgCapped, reachOdds, zoneGap, takeIngress, fights };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = AI;

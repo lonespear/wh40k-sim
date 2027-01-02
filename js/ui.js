@@ -2007,6 +2007,7 @@ $('#btn-start-battle').onclick = async () => {
   APP.game = new Game({
     size: APP.setup.size, rounds: APP.setup.rounds, seed: recSeed,
     missionId: APP.setup.missionId, deployId: APP.setup.deployId, layoutId: APP.setup.layoutId,
+    sight: ($('#tog-sight') && $('#tog-sight').checked) ? 'models' : 'centre',     // 06.01, chosen on this screen
     armies: [a0, a1],
     primary: (primary[0] && primary[1]) ? primary : [null, null],
     secondaryMode: [a0.secondaryMode || 'tactical', a1.secondaryMode || 'tactical'],
@@ -3427,6 +3428,21 @@ function aiAuto(on) {
   }
   btn.innerHTML = APP.aiTimer ? 'Pause &#10074;&#10074;' : 'AI auto &#9654;';
   btn.classList.toggle('active', !!APP.aiTimer);
+}
+/* How the AI plays when it is asked to. A policy switch, not a rule: the recording holds the
+   actions taken, so it replays the same whichever way this was set. */
+{
+  const box = $('#tog-ai-pvp');
+  if (box && typeof AI !== 'undefined') {
+    box.checked = !!LS.get('wh40k.aiPvp', false);
+    AI.CFG.pvp = box.checked;
+    box.onchange = e => { AI.CFG.pvp = !!e.target.checked; LS.set('wh40k.aiPvp', AI.CFG.pvp); };
+  }
+  const sight = $('#tog-sight');
+  if (sight) {
+    sight.checked = !!LS.get('wh40k.sightModels', false);
+    sight.onchange = e => LS.set('wh40k.sightModels', !!e.target.checked);
+  }
 }
 $('#btn-ai-phase').onclick = () => { aiAuto(false); aiPhase(); };
 $('#btn-ai-auto').onclick = () => aiAuto(!APP.aiTimer);
