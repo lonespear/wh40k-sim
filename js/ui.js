@@ -2009,7 +2009,7 @@ $('#btn-start-battle').onclick = async () => {
     missionId: APP.setup.missionId, deployId: APP.setup.deployId, layoutId: APP.setup.layoutId,
     sight: ($('#tog-sight') && $('#tog-sight').checked) ? 'models' : 'centre',     // 06.01, chosen on this screen
     slate: ($('#tog-slate') && $('#tog-slate').checked) ? 'dec2026' : null,           // the rules update the core rules are read at
-    armyRules: !!($('#tog-rules') && $('#tog-rules').checked),                     // each army's own rule (js/armyrules.js)
+    armyRules: ($('#tog-rules') && $('#tog-rules').checked) ? 'full' : false,                     // each army's own rule (js/armyrules.js)
     armies: [a0, a1],
     primary: (primary[0] && primary[1]) ? primary : [null, null],
     secondaryMode: [a0.secondaryMode || 'tactical', a1.secondaryMode || 'tactical'],

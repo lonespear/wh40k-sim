@@ -84,9 +84,11 @@ const ARMY_RULES = (() => {
   const text = u => ((u.def && u.def.abilities) || []).map(a => (a.n || '') + ' ' + (a.d || '')).join(' \n ');
 
   /* ------------------------------------------------------------------ state */
-  function init(g, cfg) {
+  function init(g, cfg, full) {
     const armies = (cfg && cfg.armies) || [];
     g.rules = { p: [0, 1].map(p => fresh(g, p, armies[p] || {})) };
+    // `full`: a detachment's own stratagems and the choices on datasheets and enhancements are played too
+    if (full) g.rules.full = true;
     return g.rules;
   }
   function fresh(g, p, army) {
@@ -165,12 +167,9 @@ const ARMY_RULES = (() => {
     }
     return out.filter(r => r.max > 0);
   }
-  function blessingsRoll(g, p) {
-    const s = st(g, p), B = s && s.blessings;
-    if (!B) return;
-    B.active = []; B.round = g.round;
-    const n = 8 + (B.bloodshed || 0);
-    const extra = B.bloodshed || 0;
+  /** A Blessings of Khorne roll: eight dice, one more for each Bloodshed point, and the re-rolls models on the table allow. */
+  function blessDice(g, p, B) {
+    const extra = B.bloodshed || 0, n = 8 + extra;
     B.bloodshed = 0;
     const dice = [];
     for (let i = 0; i < n; i++) dice.push(d6(g));
@@ -181,6 +180,13 @@ const ARMY_RULES = (() => {
       for (const i of idx) dice[i] = d6(g);
       if (idx.length) say(g, p, `${r.by}: ${idx.length} of the dice rolled again.`);
     }
+    return { dice, first, extra };
+  }
+  function blessingsRoll(g, p) {
+    const s = st(g, p), B = s && s.blessings;
+    if (!B) return;
+    B.active = []; B.round = g.round;
+    const { dice, first, extra } = blessDice(g, p, B);
     const options = blessingOptions(dice);
     let pick = ask(g, p, { rule: 'blessings', kind: 'pick', dice: dice.slice(), options });
     if (!Array.isArray(pick) || !payable(dice, pick)) pick = [];
@@ -189,7 +195,39 @@ const ARMY_RULES = (() => {
       `${dice.join() !== first.join() ? ' → ' + dice.slice().sort().join(' ') : ''}</span> — ` +
       (pick.length ? pick.map(id => `<b>${blessing(id).name}</b>`).join(' and ') + ' until the end of the battle round' : 'nothing activated'));
   }
-  const blessed = (g, u, id) => { const s = st(g, u.owner); return !!(s && s.blessings && s.blessings.active.includes(id) && has(u, 'blessings')); };
+  const blessed = (g, u, id) => { const s = st(g, u.owner); return !!(s && s.blessings && has(u, 'blessings') &&
+    (s.blessings.active.includes(id) || (u.allBless && (g.turnNo || 0) < u.allBless))); };
+
+  /* ---- detachment stratagems and datasheet choices --------------------------------------------
+     The engine plays the core stratagems. These are a detachment's own, and the once-a-battle
+     and every-turn choices printed on datasheets and enhancements. Each is asked of the chooser
+     at the moment the rule names, paid for in Command points where it costs any, and used at most
+     once a phase. What a stratagem does to the dice is an effect like any other (see fx below),
+     held while the unit carries the mark for this turn and phase. */
+  const STRATS = {
+    hack:     { n: 'Hack and Slash', cp: 1, det: 'berzerker warband' },
+    resil:    { n: 'Frenzied Resilience', cp: 2, det: 'berzerker warband' },
+    skulls:   { n: 'Skulls for the Skull Throne!', cp: 1, det: 'berzerker warband' },
+    offering: { n: 'Blood Offering', cp: 1, det: 'berzerker warband' },
+    aspire:   { n: 'Aspire to Infamy', cp: 1, det: 'vessels of wrath' },
+  };
+  const now = g => (g.turnNo || 0) + ':' + g.phase;
+  function canStrat(g, p, id) {
+    const S = STRATS[id], s = st(g, p);
+    return !!(g.rules && g.rules.full && s && s.det.includes(S.det) && (g.cp[p] || 0) >= S.cp && !(s.strat && s.strat[id] === now(g)));
+  }
+  function useStrat(g, p, id, unit, why) {
+    const S = STRATS[id], s = st(g, p);
+    g.cp[p] -= S.cp;
+    s.strat = s.strat || {}; s.strat[id] = now(g);
+    s.stratsUsed = (s.stratsUsed || 0) + 1;
+    say(g, p, `<b>${S.n}</b> (${S.cp} CP) — ${unit.name}${why ? ': ' + why : ''}.`);
+  }
+  const marked = (g, u, id) => !!(u && u.mark && u.mark[id] === now(g));
+  const mark = (g, u, id) => { u.mark = u.mark || {}; u.mark[id] = now(g); };
+  const yes = (g, p, q) => ask(g, p, q) === true;
+  /** The objectives a unit stands on that its owner holds. */
+  const heldUnder = (g, u) => (g.objectives || []).filter(o => o.held === u.owner && o.area && g.overlapsArea(u, o.area));
 
   /** The slain fight: a model destroyed in melee, whose unit has not fought, swings before it goes on a 4+. */
   function carnage(g, att, tgt, slain, opts) {
@@ -298,6 +336,12 @@ const ARMY_RULES = (() => {
   }
   /** Start of the Fight phase: each readied unit that will fight may take a stance now. */
   function startFight(g) {
+    if (g.rules && g.rules.full) for (const u of g.units) {
+      if (!onTable(u) || u.merged || u.usedPossessed || !/possessed lord/i.test(text(u)) || !g.isEngaged(u)) continue;
+      if (!yes(g, u.owner, { rule: 'ability', id: 'possessed', unit: u })) continue;
+      u.usedPossessed = true; mark(g, u, 'possessed');
+      say(g, u.owner, `<b>Possessed Lord</b> — ${u.name}: +3 Attacks and Devastating Wounds on its lord's weapons this phase (once per battle).`);
+    }
     if (!g.rules) return;
     for (const p of [g.activePlayer, 1 - g.activePlayer]) {
       if (!st(g, p) || !st(g, p).katah) continue;
@@ -409,6 +453,19 @@ const ARMY_RULES = (() => {
     if (!g.rules) return;
     warCry(g, p);
     const s = st(g, p);
+    if (s.blessings && g.rules.full) for (const u of g.units) {
+      if (u.owner !== p || !onTable(u) || u.merged) continue;
+      const t = text(u);
+      if (!s.archUsed && /archslaughterer/i.test(t) && yes(g, p, { rule: 'ability', id: 'arch', unit: u })) {
+        s.archUsed = true; u.allBless = (g.turnNo || 0) + 2;
+        say(g, p, `<b>Archslaughterer</b> — every Blessing of Khorne is active for ${u.name} until the start of its next turn (once per battle).`);
+      }
+      if (/objective ravaged/i.test(t)) for (const o of heldUnder(g, u)) {
+        if (o.secured === p) continue;
+        o.secured = p;
+        say(g, p, `<b>Objective Ravaged</b> — ${u.name} secures the objective it stands on.`);
+      }
+    }
     if (s.katah) for (const u of g.units) if (u.owner === p && !u.dead && has(u, 'katah')) u.readied = true;
     selectDoctrine(g, p);
     if (s.det.includes('freeblade company')) {
@@ -451,6 +508,26 @@ const ARMY_RULES = (() => {
     if (d && d.chivalric) d.chivalric.lost++;
     // an icon in the unit that made the kill earns a die for the next roll
     if (a && a.blessings && att.owner !== tgt.owner && /icon of khorne/i.test(text(att))) a.blessings.bloodshed++;
+    const p = att.owner, dp = tgt.owner;
+    if (a && a.blessings && p !== dp && g.phase === 'fight' && kw(att, 'WORLD EATERS') && (kw(tgt, 'CHARACTER') || kw(tgt, 'MONSTER')) &&
+        canStrat(g, p, 'skulls') && BLESSINGS.some(b => !a.blessings.active.includes(b.id)) && yes(g, p, { rule: 'strat', id: 'skulls', unit: att, target: tgt })) {
+      useStrat(g, p, 'skulls', att, `it destroyed ${tgt.name}`);
+      const { dice } = blessDice(g, p, a.blessings);
+      const options = BLESSINGS.map(b => b.id).filter(id => !a.blessings.active.includes(id) && payable(dice, [id]));
+      let id = options.length ? ask(g, p, { rule: 'blessings', kind: 'one', dice: dice.slice(), options }) : null;
+      if (!options.includes(id)) id = options[0] || null;
+      if (id) a.blessings.active.push(id);
+      say(g, p, `<b>Blessings of Khorne</b> <span class="dice">${dice.slice().sort().join(' ')}</span> — ` +
+        (id ? `<b>${blessing(id).name}</b> as well, until the end of the battle round` : 'nothing more could be activated'));
+    }
+    const own = st(g, dp);
+    if (own && p !== dp && kw(tgt, 'WORLD EATERS') && canStrat(g, dp, 'offering')) {
+      const o = heldUnder(g, tgt).find(x => x.secured !== dp && !g.units.some(u => u !== tgt && u.owner === dp && onTable(u) && !u.merged && g.overlapsArea(u, x.area)));
+      if (o && yes(g, dp, { rule: 'strat', id: 'offering', unit: tgt, objective: o })) {
+        useStrat(g, dp, 'offering', tgt, 'the objective it died on stays held');
+        o.secured = dp;
+      }
+    }
   }
 
   /* ------------------------------------------------------------ rolls, moves */
@@ -471,10 +548,11 @@ const ARMY_RULES = (() => {
   }
   function chargeBonus(g, u) {
     if (!g.rules) return 0;
-    return (blessed(g, u, 'bloodlust') ? 1 : 0) + (quality(g, u, 'eager') ? 1 : 0);
+    const lust = blessed(g, u, 'bloodlust');
+    return (lust ? 1 : 0) + (lust && g.rules.full && /battle-lust/i.test(text(u)) ? 1 : 0) + (quality(g, u, 'eager') ? 1 : 0);
   }
   /** May the whole charge roll be made again if it reached nothing? */
-  const chargeReroll = (g, u) => !!(g.rules && has(u, 'waaagh') && det(g, u.owner, 'blitz brigade') && kw(u, 'WAGON'));
+  const chargeReroll = (g, u) => !!(g.rules && g.rules.full && has(u, 'blessings') && /battle-lust/i.test(text(u))) || !!(g.rules && has(u, 'waaagh') && det(g, u.owner, 'blitz brigade') && kw(u, 'WAGON'));
   /** Is the unit still eligible to charge after this kind of move? */
   function chargeAfter(g, u, mode) {
     if (!g.rules) return false;
@@ -518,6 +596,10 @@ const ARMY_RULES = (() => {
       e('Decapitating Strikes', 'att', 'M', { state: 'b:decapitating', tgtKw: ['INFANTRY'] }, { grant: ['Devastating Wounds'] });
       e('Wrath of Khorne', 'att', 'M', { state: 'w:ap', charWeapon: true, notEpic: true }, { ap: 1 }, ['WORLD EATERS']);
       e('Wrath of Khorne', 'att', 'M', { state: 'w:cleave', charWeapon: true, notEpic: true }, { grant: ['Cleave 1'] }, ['WORLD EATERS']);
+      e('Hack and Slash', 'att', 'M', { state: 's:hack' }, { ap: 1 }, ['WORLD EATERS']);
+      e('Aspire to Infamy', 'att', 'M', { state: 's:aspire', charWeapon: true, notEpic: true }, { att: 1, str: 2 }, ['WORLD EATERS']);
+      e('Frenzied Resilience', 'def', 'M', { state: 's:resil' }, { dmg: -1 });
+      e('Possessed Lord', 'att', 'M', { state: 's:possessed', charWeapon: true }, { att: 3, grant: ['Devastating Wounds'] });
     }
     if (r.waaagh) {
       e('Skyborne Loons', 'att', 'R', { state: 'riled', det: 'flyboyz' }, { hit: 1 }, ['AIRCRAFT']);
@@ -542,6 +624,7 @@ const ARMY_RULES = (() => {
     if (s[0] === 'b') return blessed(g, self, id);
     if (s[0] === 'k') return inKatah(g, self, id);
     if (s[0] === 'w') return !!(self.wrath && self.wrath.id === id && self.wrath.turn === (g.turnNo || 0) && self.wrath.phase === g.phase);
+    if (s[0] === 's') return marked(g, self, id);
     return false;
   }
   /** Rules this file plays in full: an "approximated" stand-in for one of them in the army data is switched off. */
@@ -573,6 +656,16 @@ const ARMY_RULES = (() => {
       const id = ask(g, p, { rule: 'wrath', kind: 'select', unit: att, target: tgt, options: ['ap', 'cleave'] });
       att.wrath = { id: id === 'cleave' ? 'cleave' : 'ap', turn: g.turnNo || 0, phase: g.phase };
     }
+    if (isMelee && g.phase === 'fight' && kw(att, 'WORLD EATERS')) {
+      if (att.charged && canStrat(g, p, 'hack') && yes(g, p, { rule: 'strat', id: 'hack', unit: att, target: tgt })) { useStrat(g, p, 'hack', att, '+1 AP in melee this phase'); mark(g, att, 'hack'); }
+      if (kw(att, 'CHARACTER') && !kw(att, 'EPIC HERO') && canStrat(g, p, 'aspire') && yes(g, p, { rule: 'strat', id: 'aspire', unit: att, target: tgt })) {
+        useStrat(g, p, 'aspire', att, "+1 Attack and +2 Strength on its character's weapons"); mark(g, att, 'aspire');
+      }
+    }
+    if (isMelee && g.phase === 'fight' && tgt && tgt.owner !== p && kw(tgt, 'WORLD EATERS') && canStrat(g, tgt.owner, 'resil') &&
+        yes(g, tgt.owner, { rule: 'strat', id: 'resil', unit: tgt, attacker: att })) {
+      useStrat(g, tgt.owner, 'resil', tgt, `-1 Damage from ${att.name} and the rest this phase`); mark(g, tgt, 'resil');
+    }
     // single re-rolls this activation carries
     const rr = { hit: 0, wound: 0, dmg: 0, any: 0, key };
     if (quality(g, att, 'valour')) { rr.hit += 1; rr.wound += 1; }
@@ -597,6 +690,18 @@ const ARMY_RULES = (() => {
     'waaagh!': 'advance re-rolls, riled up, the once-a-battle war cry, leaders who rile units',
     'blitz brigade': 'wagons re-roll a charge that reached nothing, and their advance roll is a 6',
     'flyboyz': '+1 to hit for riled-up aircraft and Deffkoptas (the reserves allowance is not played)',
+    'hack and slash': '1 CP when a unit that charged is selected to fight: +1 AP in melee',
+    'aspire to infamy': "1 CP when a champion's unit is selected to fight: +1 Attack and +2 Strength on the champion",
+    'frenzied resilience': '2 CP when the unit is picked as a target in the Fight phase: -1 Damage',
+    'skulls for the skull throne!': '1 CP after destroying a Character or Monster in the Fight phase: a Blessings roll for one more Blessing',
+    'blood offering': '1 CP when a unit dies on an objective its side holds: the objective stays held',
+    'archslaughterer': 'once per battle in the Command phase: every Blessing for that unit until its next turn',
+    'battle-lust': 'a charge that reached nothing is rolled again; +1 more to charge while Unbridled Bloodlust is active',
+    'favoured of khorne': 'up to two dice of each Blessings roll rolled again while the bearer is on the table',
+    "the blood god's favour": 'up to six dice of each Blessings roll rolled again while the model is on the table',
+    'possessed lord': "once per battle at the start of a Fight phase: +3 Attacks and Devastating Wounds on the lord's weapons",
+    'objective ravaged': 'an objective the unit stands on and its side holds is secured each Command phase',
+    'icon of khorne': 'a Bloodshed point for each enemy unit destroyed, spent as an extra die on the next Blessings roll',
     'strategic commander': '+1 CP at the start of each battle round while the Warlord with it is not destroyed',
     'da boss': '+1 CP at the start of each battle round while the Warlord with it is not destroyed',
     'aquila commander': '+1 CP at the start of each battle round while the Warlord with it is not destroyed',
@@ -654,11 +759,14 @@ const ARMY_RULES = (() => {
     if (q.rule === 'oath' && q.kind === 'tyrant') return q.options[0];
     if (q.rule === 'doctrine') return null;
     if (q.rule === 'wrath') return 'ap';
+    if (q.rule === 'blessings' && q.kind === 'one') return ['warpblades', 'excellence', 'decapitating', 'carnage', 'bloodlust', 'invigoration'].find(id => q.options.includes(id)) || null;
+    if (q.rule === 'ability') return true;                       // free, so used at the first chance
+    if (q.rule === 'strat') return (g.cp[p] || 0) >= 2 + (q.id === 'resil' ? 1 : 0);   // and keep a point back for a re-roll
     return null;
   }
 
   const api = {
-    WARLORD_CP, warlordOf, init, beginBattle, startRound, startTurn, endTurn, endRound, onKill, startFight, onAttack, rerolls, carnage,
+    STRATS, WARLORD_CP, warlordOf, init, beginBattle, startRound, startTurn, endTurn, endRound, onKill, startFight, onAttack, rerolls, carnage,
     advanceRoll, chargeBonus, chargeReroll, chargeAfter, shootAfterFallBack, assaultAll, moveBonus, pileMax, ocBonus, ldBonus,
     inv, fnpMortal, keepsHidden, fx, holds, plays, has, riled, rilers, rile, useKatah, inKatah, blessed, quality, doctrine,
     blessingOptions, payable, summary, ask, fallback,

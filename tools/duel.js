@@ -55,7 +55,7 @@ function wilson(k, n, z = 1.96) {
   const E = makeCtx();
   const { Game, MISSIONS, DEPLOYMENTS, TERRAIN_LAYOUTS, AI } = E;
   if (A.sight === 'models') Game.SIGHT = 'models';
-  if (A.rules && A.rules !== 'off') Game.ARMY_RULES = true;
+  if (A.rules && A.rules !== 'off') Game.ARMY_RULES = A.rules === 'full' ? 'full' : true;
   if (A.slate && A.slate !== 'off') Game.SLATE = A.slate;
   const BOARDS = CTX.boardSet(TERRAIN_LAYOUTS, A.boards);
 

@@ -80,11 +80,18 @@ for (const [key, army] of Object.entries(pack.armies)) {
       if (r.n === 'Sanctuary') { status = 'modelled'; what = '5+ invulnerable save against all attacks'; }
       if (status === 'decision' && what) what = 'would be: ' + what;
       if (r.note) what = (what ? what + '. ' : '') + r.note;
+      // a datasheet ability or enhancement js/armyrules.js plays is reported as that
+      const how = RULES ? RULES.played(String(r.n).replace(/ \((?:Aura|Once per battle[^)]*)\)$/i, '')) : null;
+      if (how) { status = 'played'; what = 'with army rules on: ' + how; }
       count(army.name, status);
       lines.push(`| ${d.sheet}: ${r.n} | ${r.src === 'Enhancement' ? 'enhancement' : 'unit ability'} | ${status} | ${what} |`);
     }
   }
-  for (const s of (army.stratagems || [])) { count(army.name, 'decision'); lines.push(`| ${s.n} (${s.cp} CP, ${s.detachment}) | stratagem | decision | not played |`); }
+  for (const s of (army.stratagems || [])) {
+    const how = RULES ? RULES.played(s.n) : null;
+    count(army.name, how ? 'played' : 'decision');
+    lines.push(`| ${s.n} (${s.cp} CP, ${s.detachment}) | stratagem | ${how ? 'played' : 'decision'} | ${how ? 'with army rules on: ' + how : 'not played'} |`);
+  }
 }
 const cols = ['modelled', 'played', 'approximated', 'decision', 'unread', 'left out', 'other'];
 const head = ['| Army | ' + cols.join(' | ') + ' |', '| --- |' + cols.map(() => ' --- |').join('')];

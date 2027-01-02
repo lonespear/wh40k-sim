@@ -1,0 +1,218 @@
+/* A detachment's own stratagems, and the choices printed on datasheets and enhancements
+ * (js/armyrules.js), each on a table small enough to check by hand.
+ *
+ *   Berzerker Warband   +1 AP for a unit that charged; -1 Damage for a unit picked as a target;
+ *                       a Blessings roll after killing a Character; an objective kept by the dead
+ *   Vessels of Wrath    a champion's extra Attack and Strength
+ *   enhancements        every Blessing for one unit, once a battle; a charge rolled again
+ *   a datasheet         a lord's once-a-battle frenzy
+ *
+ * And what all of them share: they cost what they cost, once a phase, only for the detachment
+ * that owns them, only when asked for, and a saved battle remembers them.
+ *
+ * The armies are invented and carry ability NAMES only; no rule text is in this file.
+ */
+const fs = require('fs'), vm = require('vm');
+const ROOT = require('path').resolve(__dirname, '..');
+const ARMY_RULES = require(ROOT + '/js/armyrules.js');
+const ctx = vm.createContext({ console, Math, JSON, Object, Array, String, Number, Error, isNaN, Set, Map, WeakMap, ARMY_RULES });
+for (const f of ['data.js', 'engine.js', 'ai.js'])
+  vm.runInContext(fs.readFileSync(ROOT + '/js/' + f, 'utf8'), ctx, { filename: f });
+const { Game, FACTIONS, MISSIONS, DEPLOYMENTS, TERRAIN_LAYOUTS, AI } =
+  vm.runInContext('({ Game, FACTIONS, MISSIONS, DEPLOYMENTS, TERRAIN_LAYOUTS, AI })', ctx);
+
+let pass = 0, fail = 0;
+const ok = (c, m, x) => { c ? pass++ : fail++; console.log((c ? 'PASS  ' : 'FAIL  ') + m + (x !== undefined ? '  ' + x : '')); };
+const R = ARMY_RULES;
+
+const AXE  = { n: 'Chainaxe', type: 'M', a: '3', sk: 3, s: 5, ap: 1, d: '2', kw: [] };
+const FIST = { n: 'Fists', type: 'M', a: '2', sk: 4, s: 4, ap: 0, d: '1', kw: [] };
+const MAUL = { n: 'Maul', type: 'M', a: '4', sk: 3, s: 8, ap: 2, d: '3', kw: [] };
+const F = n => ({ n, d: '', src: 'Faction' }), A = (n, src) => ({ n, d: '', src: src || 'Datasheet' });
+const D = o => Object.assign({ role: 'Infantry', pts: 100, models: 5, base: 32, kw: ['INFANTRY'], m: 6, t: 4, sv: 3, w: 2,
+                               ld: 7, oc: 1, weapons: [FIST], abilities: [] }, o);
+const WE = ['INFANTRY', 'WORLD EATERS'], BK = F('Blessings of Khorne');
+const ZERK  = D({ id: 'zk', name: 'Zerks', models: 10, weapons: [AXE], kw: WE, abilities: [BK] });
+const ZERK2 = D({ id: 'z2', name: 'More Zerks', models: 10, weapons: [AXE], kw: WE, abilities: [BK] });
+const LORD  = D({ id: 'ld', name: 'Lord', models: 1, w: 6, weapons: [AXE], kw: WE.concat('CHARACTER'), abilities: [BK, A('Archslaughterer', 'Enhancement')] });
+const LUSTY = D({ id: 'lu', name: 'Lusty', models: 1, w: 6, weapons: [AXE], kw: WE.concat('CHARACTER'), abilities: [BK, A('Battle-lust', 'Enhancement')] });
+const FIEND = D({ id: 'fd', name: 'Fiend', models: 1, w: 7, weapons: [AXE], kw: WE.concat('CHARACTER'), abilities: [BK, A('Possessed Lord')] });
+const HERO  = D({ id: 'eh', name: 'Epic', models: 1, w: 8, weapons: [AXE], kw: WE.concat('CHARACTER', 'EPIC HERO'), abilities: [BK] });
+const FOE   = D({ id: 'fo', name: 'Foe', models: 10, weapons: [FIST] });
+const BRUTE = D({ id: 'br', name: 'Brute', models: 3, w: 4, weapons: [MAUL] });
+const CHIEF = D({ id: 'cf', name: 'Chief', models: 1, w: 5, kw: ['INFANTRY', 'CHARACTER'], weapons: [FIST] });
+const BOTH = ['Berzerker Warband', 'Vessels of Wrath'];
+
+function game(mine, theirs, o) {
+  o = o || {};
+  FACTIONS.__stA = mine; FACTIONS.__stB = theirs;
+  const army = (f, defs, det) => ({ name: f, faction: f, detachments: det || [], units: defs.map(d => ({ defId: d.id, name: d.name })) });
+  const g = new Game({ size: 2000, rounds: 5, seed: o.seed || 5, missionId: MISSIONS[0].id, deployId: DEPLOYMENTS[0].id, layoutId: TERRAIN_LAYOUTS[0].id,
+                       armies: [army('__stA', mine, o.detA === undefined ? BOTH : o.detA), army('__stB', theirs, o.detB)], armyRules: o.rules === undefined ? 'full' : o.rules });
+  g.ruleChooser = o.chooser || ((gg, p, q) => (q.rule === 'strat' || q.rule === 'ability') ? true : undefined);
+  AI.deployAll(g);
+  g.areas = []; g._features = null; g.objectives = [];
+  g.cp = [o.cp == null ? 3 : o.cp, 3];
+  return g;
+}
+const unit = (g, name, owner) => g.units.find(u => u.name === name && u.owner === owner);
+const put = (u, x, y) => { u.x = x; u.y = y; u.deployed = true; u.inReserve = false; u.embarkedIn = null; u._pts = null; u._ptKey = null; u._spC = null; u._spF = null; };
+const fight = (g, p, turn) => { g.activePlayer = p; g.phase = 'fight'; if (turn != null) g.turnNo = turn; };
+const fx = (g, a, t, w) => g.fxFor(a, t, w, true);
+const said = (g, what) => g.log.some(l => JSON.stringify(l).includes(what));
+AI.CFG.pvp = false;
+
+/* ============================================================ Hack and Slash */
+console.log('== +1 AP for a unit that charged ==');
+{
+  const g = game([ZERK, ZERK2], [FOE]);
+  const z = unit(g, 'Zerks', 0), z2 = unit(g, 'More Zerks', 0), f = unit(g, 'Foe', 1);
+  put(z, 20, 22); put(z2, 20, 26); put(f, 22, 24); fight(g, 0, 3);
+  ok(fx(g, z, f, AXE).ap === 0, 'before anything is spent, the axe is the axe');
+  z.charged = false; R.onAttack(g, z, f, true);
+  ok(g.cp[0] === 3 && fx(g, z, f, AXE).ap === 0, 'a unit that did not charge is not offered it');
+  z.selKey = null; z.charged = true; R.onAttack(g, z, f, true);
+  ok(g.cp[0] === 2, 'a unit that charged pays 1 CP', g.cp[0]);
+  ok(fx(g, z, f, AXE).ap === 1, '  and its melee weapons have +1 AP');
+  ok(said(g, 'Hack and Slash'), '  and the log says so');
+  z2.charged = true; R.onAttack(g, z2, f, true);
+  ok(g.cp[0] === 2 && fx(g, z2, f, AXE).ap === 0, 'a second unit in the same phase cannot: once a phase');
+  g.phase = 'shooting';
+  ok(fx(g, z, f, AXE).ap === 0, 'the bonus ends with the phase');
+  fight(g, 1, 4); z2.selKey = null; R.onAttack(g, z2, f, true);
+  ok(g.cp[0] === 1 && fx(g, z2, f, AXE).ap === 1, 'in the next Fight phase it can be used again, on either player\'s turn');
+  const h = game([ZERK], [FOE], { detA: ['Vessels of Wrath'] });
+  const hz = unit(h, 'Zerks', 0), hf = unit(h, 'Foe', 1); put(hz, 20, 22); put(hf, 22, 24); fight(h, 0, 3); hz.charged = true; R.onAttack(h, hz, hf, true);
+  ok(h.cp[0] === 3 && fx(h, hz, hf, AXE).ap === 0, 'an army without that detachment does not have it');
+  const k = game([ZERK], [FOE], { cp: 0 });
+  const kz = unit(k, 'Zerks', 0), kf = unit(k, 'Foe', 1); put(kz, 20, 22); put(kf, 22, 24); fight(k, 0, 3); kz.charged = true; R.onAttack(k, kz, kf, true);
+  ok(k.cp[0] === 0 && fx(k, kz, kf, AXE).ap === 0, 'nor one with no Command points');
+  const n = game([ZERK], [FOE], { chooser: () => false });
+  const nz = unit(n, 'Zerks', 0), nf = unit(n, 'Foe', 1); put(nz, 20, 22); put(nf, 22, 24); fight(n, 0, 3); nz.charged = true; R.onAttack(n, nz, nf, true);
+  ok(n.cp[0] === 3, 'and it is only used when the player says yes');
+}
+
+/* ============================================================ Aspire to Infamy */
+console.log("== a champion's extra Attack and Strength ==");
+{
+  const g = game([LORD, HERO, ZERK], [FOE]);
+  const l = unit(g, 'Lord', 0), e = unit(g, 'Epic', 0), z = unit(g, 'Zerks', 0), f = unit(g, 'Foe', 1);
+  put(l, 20, 22); put(e, 20, 26); put(z, 20, 30); put(f, 22, 24); fight(g, 0, 3);
+  R.onAttack(g, z, f, true);
+  ok(g.cp[0] === 3, 'a unit with no Character is not offered it');
+  R.onAttack(g, e, f, true);
+  ok(g.cp[0] === 3 && fx(g, e, f, AXE).att === 0, 'nor is an Epic Hero');
+  R.onAttack(g, l, f, true);
+  const r = fx(g, l, f, AXE);
+  ok(g.cp[0] === 2 && r.att === 1 && r.str === 2, 'a champion pays 1 CP for +1 Attack and +2 Strength', JSON.stringify({ cp: g.cp[0], att: r.att, str: r.str }));
+}
+
+/* ============================================================ Frenzied Resilience */
+console.log('== -1 Damage for a unit picked as a target ==');
+{
+  const g = game([ZERK], [BRUTE]);
+  const z = unit(g, 'Zerks', 0), b = unit(g, 'Brute', 1);
+  put(z, 20, 22); put(b, 22, 24); fight(g, 1, 4);
+  ok(g.fxFor(b, z, MAUL, true).dmg === 0, 'before it is used, the blow does its damage');
+  R.onAttack(g, b, z, true);
+  ok(g.cp[0] === 1, 'the defender pays 2 CP when the enemy is selected to fight it', g.cp[0]);
+  ok(g.fxFor(b, z, MAUL, true).dmg === -1, '  and every attack allocated to it does 1 less Damage');
+  g.phase = 'command';
+  ok(g.fxFor(b, z, MAUL, true).dmg === 0, 'it ends with the phase');
+  const h = game([ZERK], [BRUTE], { cp: 1 });
+  const hz = unit(h, 'Zerks', 0), hb = unit(h, 'Brute', 1); put(hz, 20, 22); put(hb, 22, 24); fight(h, 1, 4); R.onAttack(h, hb, hz, true);
+  ok(h.cp[0] === 1 && h.fxFor(hb, hz, MAUL, true).dmg === 0, 'with 1 CP it cannot be afforded');
+}
+
+/* ============================================================ Skulls, and the offering */
+console.log('== a Blessings roll after killing a Character; an objective kept by the dead ==');
+{
+  const g = game([ZERK], [CHIEF, FOE]);
+  const z = unit(g, 'Zerks', 0), c = unit(g, 'Chief', 1), f = unit(g, 'Foe', 1);
+  put(z, 20, 22); put(c, 22, 24); put(f, 40, 24); fight(g, 0, 3);
+  const B = g.rules.p[0].blessings; B.active = [];
+  R.onKill(g, z, f);
+  ok(g.cp[0] === 3, 'destroying an ordinary unit earns no roll');
+  R.onKill(g, z, c);
+  ok(g.cp[0] === 2 && said(g, 'Skulls for the Skull Throne'), 'destroying a Character in the Fight phase: 1 CP for a Blessings roll', g.cp[0]);
+  ok(B.active.length <= 1 && B.active.every(id => R.BLESSINGS.some(b => b.id === id)), '  which activates at most one more Blessing, a real one', JSON.stringify(B.active));
+  const n = B.active.length; R.onKill(g, z, c);
+  ok(g.cp[0] === 2 && B.active.length === n, '  once a phase');
+  g.phase = 'shooting'; g.turnNo = 5; R.onKill(g, z, c);
+  ok(g.cp[0] === 2, '  and not for a kill outside the Fight phase');
+
+  const h = game([ZERK, ZERK2], [FOE]);
+  const hz = unit(h, 'Zerks', 0), h2 = unit(h, 'More Zerks', 0), hf = unit(h, 'Foe', 1);
+  put(hz, 20, 22); put(h2, 50, 30); put(hf, 22, 24); fight(h, 1, 4);
+  const area = { x: 20, y: 22, w: 16, h: 16, poly: null, features: [] }; h.areas.push(area);
+  const o = { id: 0, area, kind: 'noman', x: 20, y: 22, held: 0, secured: null }; h.objectives = [o];
+  R.onKill(h, hf, hz);
+  ok(h.cp[0] === 2 && o.secured === 0, 'a unit destroyed on an objective its side holds: 1 CP and the objective stays held', JSON.stringify({ cp: h.cp[0], secured: o.secured }));
+  o.secured = null; o.held = 1; h.turnNo = 6; R.onKill(h, hf, hz);
+  ok(h.cp[0] === 2 && o.secured === null, '  but not an objective the other side holds');
+  o.held = 0; put(h2, 21, 23); R.onKill(h, hf, hz);
+  ok(h.cp[0] === 2 && o.secured === null, '  and not while another of its units still stands there: nothing would be lost');
+}
+
+/* ============================================================ enhancements and a datasheet */
+console.log('== every Blessing for one unit; a charge rolled again; a lord\'s frenzy ==');
+{
+  const g = game([LORD, ZERK, LUSTY, FIEND], [FOE]);
+  const l = unit(g, 'Lord', 0), z = unit(g, 'Zerks', 0), lu = unit(g, 'Lusty', 0), fd = unit(g, 'Fiend', 0), f = unit(g, 'Foe', 1);
+  put(l, 20, 22); put(z, 20, 28); put(lu, 30, 22); put(fd, 40, 22); put(f, 41.5, 23.5);
+  const B = g.rules.p[0].blessings; B.active = [];
+  // the battle has begun by now and a chooser that always says yes has already spent these: give them back
+  g.rules.p[0].archUsed = false; l.allBless = 0; fd.usedPossessed = false;
+  g.turnNo = 3; g.activePlayer = 0; g.phase = 'command';
+  ok(!R.blessed(g, l, 'warpblades'), 'with nothing rolled, no Blessing is active');
+  R.startTurn(g, 0);
+  ok(R.BLESSINGS.every(b => R.blessed(g, l, b.id)), 'the enhancement, once in the Command phase: every Blessing is active for its unit');
+  ok(!R.blessed(g, z, 'warpblades'), '  and for nobody else');
+  ok(R.chargeBonus(g, l) === 1, '  so that unit has +1 to charge, among the rest');
+  g.turnNo = 4;
+  ok(R.blessed(g, l, 'carnage'), '  through the opponent\'s turn');
+  g.turnNo = 5; R.startTurn(g, 0);
+  ok(!R.blessed(g, l, 'carnage'), '  and not at the start of its next turn, nor ever again: once per battle');
+  ok(R.chargeReroll(g, lu) === true && R.chargeReroll(g, z) === false, 'the charge enhancement: a charge that reached nothing may be rolled again');
+  B.active = ['bloodlust'];
+  ok(R.chargeBonus(g, lu) === 2 && R.chargeBonus(g, z) === 1, '  and +1 more to charge while that Blessing is active', R.chargeBonus(g, lu));
+
+  fight(g, 0, 5);
+  ok(fx(g, fd, f, AXE).att === 0, 'before the Fight phase starts, the lord is as written');
+  R.startFight(g);
+  const r = fx(g, fd, f, AXE);
+  ok(fd.usedPossessed === true && r.att === 3 && r.grant.includes('Devastating Wounds'), 'engaged at the start of a Fight phase: +3 Attacks and Devastating Wounds', JSON.stringify({ att: r.att, grant: r.grant }));
+  fight(g, 1, 6); R.startFight(g);
+  ok(fx(g, fd, f, AXE).att === 0, '  once per battle');
+  const h = game([FIEND], [FOE]); const hf = unit(h, 'Fiend', 0); hf.usedPossessed = false; put(hf, 10, 10); put(unit(h, 'Foe', 1), 50, 30); fight(h, 0, 3); R.startFight(h);
+  ok(!hf.usedPossessed, '  and it is not spent on a phase it is not fighting in');
+}
+
+/* ============================================================ what they share */
+console.log('== off, defaults, and a saved battle ==');
+{
+  const g = game([ZERK], [FOE], { rules: false });
+  const z = unit(g, 'Zerks', 0), f = unit(g, 'Foe', 1); put(z, 20, 22); put(f, 22, 24); fight(g, 0, 3); z.charged = true;
+  R.onAttack(g, z, f, true); R.onKill(g, z, f); R.startTurn(g, 0); R.startFight(g);
+  ok(g.rules === null && g.cp[0] === 3 && fx(g, z, f, AXE).ap === 0, 'a game that does not play army rules plays none of this');
+  const w = game([ZERK, LORD, FIEND], [FOE], { rules: true });
+  const wz = unit(w, 'Zerks', 0), wl = unit(w, 'Lord', 0), wf = unit(w, 'Foe', 1), wd = unit(w, 'Fiend', 0);
+  put(wz, 20, 22); put(wl, 20, 28); put(wd, 24, 22); put(wf, 22, 24); w.rules.p[0].blessings.active = []; w.turnNo = 3; w.activePlayer = 0; w.phase = 'command';
+  R.startTurn(w, 0); fight(w, 0, 3); wz.charged = true; R.startFight(w); R.onAttack(w, wz, wf, true); R.onKill(w, wz, wf);
+  ok(!!w.rules && !w.rules.full && w.cp[0] === 3 && fx(w, wz, wf, AXE).ap === 0 && !wl.allBless && !wd.usedPossessed,
+     'nor does a game that plays army rules as first written (`armyRules: true`): the stratagems and choices are `armyRules: \'full\'`');
+  ok(R.fallback(g, 0, { rule: 'ability', id: 'arch' }) === true, 'with nobody choosing, a free ability is used at the first chance');
+  g.cp = [1, 1]; const one = R.fallback(g, 0, { rule: 'strat', id: 'hack' }); g.cp = [2, 2]; const two = R.fallback(g, 0, { rule: 'strat', id: 'hack' });
+  ok(one === false && two === true, '  and a stratagem only while a Command point is left over for a re-roll');
+  const h = game([ZERK], [FOE]);
+  const hz = unit(h, 'Zerks', 0), hf = unit(h, 'Foe', 1); put(hz, 20, 22); put(hf, 22, 24); fight(h, 0, 3); hz.charged = true; R.onAttack(h, hz, hf, true);
+  const back = Game.deserialise(JSON.parse(JSON.stringify(h.serialise())));
+  const bz = back.units.find(u => u.name === 'Zerks'), bf = back.units.find(u => u.name === 'Foe');
+  ok(back.cp[0] === 2 && back.fxFor(bz, bf, AXE, true).ap === 1, 'a saved battle comes back with the stratagem paid for and still in force');
+  ok(back.turnNo === 3, '  because it comes back knowing how many turns have been played', back.turnNo);
+  ok(Object.keys(R.STRATS).every(k => /CP/.test(R.played(R.STRATS[k].n) || '')) && /once per battle/.test(R.played('Archslaughterer') || ''),
+     'the rules checklist lists each of them as played');
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

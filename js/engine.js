@@ -286,7 +286,9 @@ class Game {
        `this.rules` is null otherwise, every call into that file is behind `if (this.rules)`, and
        no seeded game rolls a die it did not roll before. */
     this.rules = null;
-    this._wantRules = cfg.armyRules != null ? !!cfg.armyRules : !!Game.ARMY_RULES;
+    /* false: none.  true: each army's own army and detachment rules.  'full': those, and a
+       detachment's own stratagems and the choices on datasheets and enhancements. */
+    this._wantRules = cfg.armyRules != null ? (cfg.armyRules === 'full' ? 'full' : !!cfg.armyRules) : (Game.ARMY_RULES === 'full' ? 'full' : !!Game.ARMY_RULES);
     /* Which rules update the core rules are read at. null is the rulebook as it
        launched, which is what every number in the ledger before this setting
        was played under; 'dec2026' is the 9 December 2026 update. */
@@ -371,7 +373,7 @@ class Game {
 
     this.autoAttachLeaders();          // 19.01 Muster Armies, before deployment
     this.dealSecondaries(cfg);
-    if (this._wantRules && typeof ARMY_RULES !== 'undefined') ARMY_RULES.init(this, cfg);
+    if (this._wantRules && typeof ARMY_RULES !== 'undefined') ARMY_RULES.init(this, cfg, this._wantRules === 'full');
     this.say('sys', `<b>${this.mission.name}</b> — ${this.deployMap.name} — ${this.layout.name}`);
     this.say('sys', 'Deployment: players alternate placing units in their own zone.');
   }
@@ -5266,6 +5268,9 @@ class Game {
       secState: this.secState || null,
       rules: this.rules || null,
       slate: this.slate || null,       // the rules update in force, for the same reason as `sight` below
+      /* The count of turns played. Hidden (13.09) and every army rule that lasts "until the end of
+         the next turn" are stamped with it, so a battle loaded without it forgot how old they were. */
+      turnNo: this.turnNo || 0,
       phase: this.phase, activePlayer: this.activePlayer, firstPlayer: this.firstPlayer,
       deployTurn: this.deployTurn, log: this.log, gameOver: this.gameOver,
       /* 12.04 alternation state. Leaving this out made a battle saved during the
@@ -5344,6 +5349,7 @@ class Game {
     g.secState = s.secState || [null, null];
     g.rules = s.rules || null;
     g.slate = s.slate || null;
+    g.turnNo = s.turnNo || 0;
     g.secLog = [[], []];
     g.actionsThisPhase = [[], []];
     g.actionsThisTurn = [[], []];

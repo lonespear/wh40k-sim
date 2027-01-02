@@ -223,6 +223,12 @@ Two switches change what you watch. Both are off until you tick them, and both a
   makes every one of these choices, for both sides, including yours**, and the log says what
   it chose; a picker for a human player is not built. `node tools/fx_report.js` lists what is
   played and what is not.
+  The tick box also turns on the second level of this setting (`armyRules: 'full'`, `--rules full`
+  on the tools; `--rules written` is the first level alone): World Eaters play five of their two
+  detachments' stratagems, three enhancements and two datasheet abilities, paid for in Command
+  points and chosen by the AI like the rest; `node tools/fx_report.js` says which. No other
+  army's detachment stratagems are played yet, which tilts a game toward World Eaters: see the
+  ledger.
   With army rules on, a list that names its Warlord also earns that Warlord's Command point:
   one at the start of each battle round while the Warlord is not destroyed, if its datasheet
   carries the ability (Strategic Commander, or a codex's own name for it).

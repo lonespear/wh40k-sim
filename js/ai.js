@@ -1426,11 +1426,53 @@ const AI = (() => {
     return null;
   }
 
+  /* ---- a detachment's stratagems and the choices on datasheets ---------------------------------
+     Small, stated rules rather than a search: each says when the thing is worth its Command
+     points. One point is kept back for a re-roll until the fourth battle round, when there is
+     little left to save it for. */
+  const spare = (g, p, cost) => (g.cp[p] || 0) - cost >= (g.round >= 4 ? 0 : 1);
+  const woundsLeft = u => (u.models || 1) * ((u.def && u.def.w) || 1);
+  const bigPrize = u => !!u && (u.def.kw.includes("CHARACTER") || u.def.kw.includes("MONSTER") || u.def.kw.includes("VEHICLE"));
+  function blessOne(g, p, q) {
+    const pros = fightProspects(g, p);
+    return q.options.slice().sort((a, b) => blessingWorth(g, p, [b], pros) - blessingWorth(g, p, [a], pros))[0] || null;
+  }
+  function stratChoice(g, p, q) {
+    const u = q.unit, t = q.target;
+    if (q.id === 'hack') {                       // +1 AP: only where armour is what is saving them
+      const sv = (t && t.def.sv) || 7, inv = (t && t.def.inv) || 7;
+      return spare(g, p, 1) && sv <= 4 && inv > sv + 1 && (woundsLeft(t) >= 6 || bigPrize(t)) && (u.models >= 3 || bigPrize(u));
+    }
+    if (q.id === 'aspire') return spare(g, p, 1) && !!t && (bigPrize(t) || woundsLeft(t) >= 8);
+    if (q.id === 'resil') {                      // -1 Damage: against blows that do 2 or more, on something worth keeping
+      const a = q.attacker, big = (a.def.weapons || []).some(w => w.type === 'M' && avgDice(w.d) >= 2);
+      return spare(g, p, 2) && big && (bigPrize(u) || ((u.def.w || 1) >= 3 && woundsLeft(u) >= 6));
+    }
+    if (q.id === 'skulls') return spare(g, p, 1) && g.round <= 5;
+    if (q.id === 'offering') return spare(g, p, 1) && g.round >= 2;
+    return false;
+  }
+  function abilityChoice(g, p, q) {
+    const u = q.unit, foes = g.units.filter(e => e.owner !== p && !e.dead && e.deployed && !e.merged && !e.embarkedIn);
+    if (q.id === 'possessed') {                  // once a battle: on the first fight against something worth it
+      const eng = g.engagedWith(u);
+      return eng.some(e => bigPrize(e) || woundsLeft(e) >= 6) || g.round >= 4;
+    }
+    if (q.id === 'arch') {                       // once a battle: the turn the unit will reach a fight
+      const near = foes.reduce((m, e) => Math.min(m, g.gap(u, e)), 99);
+      return g.isEngaged(u) || near <= ((u.def.m || 6) + 7.5) || (g.round >= 4 && near <= 24);
+    }
+    return true;
+  }
+
   function ruleChoice(g, p, q) {
     if (!RULES_ON(g)) return undefined;
     const was = DECIDER;
     DECIDER = p;
     try {
+      if (q.rule === 'blessings' && q.kind === 'one') return blessOne(g, p, q);
+      if (q.rule === 'strat') return stratChoice(g, p, q);
+      if (q.rule === 'ability') return abilityChoice(g, p, q);
       if (q.rule === 'blessings') return q.kind === 'reroll' ? blessReroll(g, p, q) : blessPick(g, p, q);
       if (q.rule === 'waaagh') return warCryNow(g, p, q);
       if (q.rule === 'katah') return katahChoice(g, p, q);

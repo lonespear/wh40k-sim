@@ -157,7 +157,7 @@ const REC = (() => {
         // 06.01 — the sight rule the battle was played under; a replay must use the same one
         sight: g.sightRule ? g.sightRule() : 'centre',
         // whether the army rules were played (js/armyrules.js); a replay must match
-        armyRules: !!g.rules,
+        armyRules: g.rules ? (g.rules.full ? 'full' : true) : false,
         // the rules update the battle was played under (null = the rulebook as launched)
         slate: g.slate || null,
       },

@@ -2811,3 +2811,81 @@ A whole AI game on the 3D table takes the same 50 seconds it did, with no page e
 - Opponent lists from after 9 December. Still the cuts above.
 - Figures: no per-model wargear beyond one special weapon, no faction-specific shapes, and a
   datasheet whose weapon names say nothing gets a plain rifle or blade.
+
+## Addendum, 2027-01-02 (before dawn) — a detachment's own stratagems, for one army
+
+The engine has played the core stratagems since the summer and no detachment's own. This plays
+the first: World Eaters, in the two detachments Chop runs. **It is one army only, and that makes
+every number below flatter Chop.** Read it as "what Chop's own rules are worth to it", not as a
+better estimate of how Chop does.
+
+### 1. What is played now (with army rules on)
+
+| Rule | When it is asked | What it does |
+| --- | --- | --- |
+| Hack and Slash, 1 CP | a unit that charged is selected to fight | +1 AP in melee this phase |
+| Aspire to Infamy, 1 CP | a champion's unit is selected to fight | +1 Attack and +2 Strength on the champion |
+| Frenzied Resilience, 2 CP | the unit is picked as a target in the Fight phase | -1 Damage this phase |
+| Skulls for the Skull Throne!, 1 CP | it destroys a Character or Monster in the Fight phase | a Blessings roll for one more Blessing this round |
+| Blood Offering, 1 CP | a unit dies on an objective its side holds | the objective stays held |
+| Archslaughterer | once per battle, Command phase | every Blessing for that unit until its next turn |
+| Battle-lust | every charge | a charge that reached nothing is rolled again; +1 more while Unbridled Bloodlust is active |
+| Possessed Lord | once per battle, start of a Fight phase | +3 Attacks and Devastating Wounds on the lord's weapons |
+| Objective Ravaged | every Command phase | an objective the unit stands on and its side holds is secured |
+
+**They are a second level of the army-rules setting**: `armyRules: 'full'`, `--rules full` on
+the tools, and what the "Army rules" tick box on Battle Setup now turns on. `--rules written` is
+exactly what it was, so every earlier number in this ledger still reproduces: the first four
+games of the first army-rules run come back to the point on the old data and old cards.
+
+Favoured of Khorne and The Blood God's Favour were already played (they are read off the
+datasheet as re-rolls of the Blessings dice) and the checklist now says so. Each stratagem is
+once a phase, costs what it costs, belongs to its detachment, and is asked of the chooser at
+the moment its rule names. The AI's answers are short stated rules in `js/ai.js`: what the thing
+has to be aimed at to be worth its points, and one Command point kept back for a re-roll until
+the fourth battle round.
+
+Chop's checklist goes from 3 rules played and 15 waiting on a decision to **16 played and 7
+waiting**. Still waiting: Apoplectic Frenzy, Berzerker's Wrath, Scorn the Witch, Punish the
+Craven, Unleash Wrath, Crush All Who Stand Before Us, and Angron's choice of aura (he is played
+as always choosing the re-rolls, which is a legal choice and probably the usual one).
+
+### 2. A fault found on the way: a saved battle forgot what turn it was
+
+`turnNo` was never saved. Hidden (13.09) and every army rule that lasts "until the end of the
+next turn" are stamped with it, so a battle saved and loaded mid-game came back with those
+stamps meaningless: a riled-up Ork unit could stay riled for most of the game. It is saved now,
+and `tests/detstratrun.js` checks it. Batch runs never save and load, so no number moved.
+
+### 3. What it did
+
+Chop against each list on its own three December cards, 60 games, same seeds as the table above.
+"Before" is `--rules written`; the new column is `--rules full`.
+
+| Chop against | Before | With its own stratagems and enhancements | Opponent's VP margin, paired |
+| --- | --- | --- | --- |
+| Iron Hands | 85% | 55-5, **92%** [82, 96] | −4.7 [−10.7, +1.3] |
+| Custodes | 93% | 58-2, **97%** [89, 99] | −10.4 [−17.6, −3.3] |
+| Imperial Knights | 44% | 36-23-1, **61%** [48, 72] | −4.9 [−11.4, +1.6] |
+| Orks | 59% | 34-25-1, **58%** [45, 69] | −1.1 [−6.6, +4.5] |
+| World Eaters (both sides have them) | 62% | 37-23, **62%** [49, 73] | +2.0 [−3.6, +7.6] |
+| The four that are not World Eaters | 70% [64, 76] | **77%** [71, 82] | −5.3 [−8.4, −2.2] |
+
+- **They are worth about 5 VP a game to Chop**, pooled over the four other armies: −5.3 for the
+  opponent [−8.4, −2.2] on 240 paired games. One matchup resolves alone (Custodes).
+- **The mirror does not move**, which is what should happen when both sides gain the same thing.
+- **The 77% is the least fair number in this ledger.** Chop now plays 16 of its rules and its
+  four opponents play 3 or 4 of theirs. Each of them has a detachment's worth of stratagems that
+  nobody is using against it.
+- In six logged games against Orks: Archslaughterer once a game, Possessed Lord 9 times in 12
+  chances, Hack and Slash twice, Blood Offering twice, Frenzied Resilience once, Aspire to Infamy
+  and Skulls never. The core stratagems get to the Command points first.
+
+### Not done
+
+- **The other armies' stratagems.** Until they are in, a comparison between army rules played
+  and not played is only fair inside the mirror.
+- The seven Chop rules still waiting, five of which need a move made in the other player's turn.
+- A picker, so that a person chooses these instead of the AI.
+- Whether the AI's stated rules for spending Command points are any good. They are a first guess
+  and were not tuned against anything.

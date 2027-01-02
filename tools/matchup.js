@@ -33,8 +33,8 @@ if (A.sight) {
   if (A.sight !== 'models' && A.sight !== 'centre') { console.error('--sight takes models or centre'); process.exit(1); }
   Game.SIGHT = A.sight;
 }
-// --rules written: play each army's own army rule (js/armyrules.js). Off, a game is the game it always was.
-if (A.rules && A.rules !== 'off') Game.ARMY_RULES = true;
+// --rules written | full: play each army's own rules (js/armyrules.js). Off, a game is the game it always was.
+if (A.rules && A.rules !== 'off') Game.ARMY_RULES = A.rules === 'full' ? 'full' : true;   // written: army and detachment rules. full: and detachment stratagems, enhancements, datasheet choices
 // --slate dec2026: read the core rules at the 9 December 2026 update. Unset, they are the rulebook as launched.
 if (A.slate && A.slate !== 'off') {
   if (A.slate !== 'dec2026') { console.error('--slate takes dec2026'); process.exit(1); }
