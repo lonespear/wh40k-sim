@@ -35,6 +35,11 @@ if (A.sight) {
 }
 // --rules written: play each army's own army rule (js/armyrules.js). Off, a game is the game it always was.
 if (A.rules && A.rules !== 'off') Game.ARMY_RULES = true;
+// --slate dec2026: read the core rules at the 9 December 2026 update. Unset, they are the rulebook as launched.
+if (A.slate && A.slate !== 'off') {
+  if (A.slate !== 'dec2026') { console.error('--slate takes dec2026'); process.exit(1); }
+  Game.SLATE = A.slate;
+}
 const pack = JSON.parse(fs.readFileSync(path.join(ROOT, A.file), 'utf8'));
 /* Controls. --strip approx removes every effect that is applied under a stated simplification
    (an army rule played as always on); --strip fx removes every read or encoded effect, which

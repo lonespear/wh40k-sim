@@ -59,6 +59,17 @@ for (const [key, army] of Object.entries(pack.armies)) {
     count(army.name, status);
     lines.push(`| ${r.n} | ${r.kind} rule | ${status} | ${how ? 'with army rules on: ' + how : (r.note || (r.text || '').slice(0, 140))} |`);
   }
+  /* The Warlord's Command point is a faction ability on a datasheet, which the table below leaves out
+     with the rest of them; it is the one such ability that is played, so it gets a row here. */
+  if (RULES && RULES.WARLORD_CP) {
+    const defOf = id => pack.defs.find(d => d.id === id);
+    const w = (army.units || []).filter(u => u.warlord).map(u => defOf(u.defId))[0];
+    const ab = w && (w.abilities || []).find(a => RULES.WARLORD_CP.includes(String(a.n).toLowerCase()));
+    if (ab) {
+      count(army.name, 'played');
+      lines.push(`| ${ab.n} (Warlord: ${w.name}) | faction ability | played | with army rules on: ${RULES.played(ab.n)} |`);
+    }
+  }
   const seen = new Set();
   for (const e of army.units) {
     const d = defs.get(e.defId);

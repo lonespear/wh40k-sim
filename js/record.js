@@ -158,6 +158,8 @@ const REC = (() => {
         sight: g.sightRule ? g.sightRule() : 'centre',
         // whether the army rules were played (js/armyrules.js); a replay must match
         armyRules: !!g.rules,
+        // the rules update the battle was played under (null = the rulebook as launched)
+        slate: g.slate || null,
       },
       /* WHO DROVE EACH SEAT. The whole point of the corpus is to clone a HUMAN,
          and until now a transcript did not say whether one was involved: the

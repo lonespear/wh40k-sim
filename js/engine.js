@@ -287,6 +287,10 @@ class Game {
        no seeded game rolls a die it did not roll before. */
     this.rules = null;
     this._wantRules = cfg.armyRules != null ? !!cfg.armyRules : !!Game.ARMY_RULES;
+    /* Which rules update the core rules are read at. null is the rulebook as it
+       launched, which is what every number in the ledger before this setting
+       was played under; 'dec2026' is the 9 December 2026 update. */
+    this.slate = cfg.slate !== undefined ? (cfg.slate || null) : (Game.SLATE || null);
 
     // 12.04 fight-sequence state, re-stamped by fightOrder() each phase
     this.fightStep = 'done'; this.fightTurn = 0; this.fightPassed = [false, false];
@@ -428,7 +432,9 @@ class Game {
          only guess from the Leader ability's prose, which cannot tell two
          identical squads apart when different leaders join them. */
       rosterIdx: idx == null ? null : idx,
-      leadsIdx: Array.isArray(entry.leads) ? entry.leads.slice() : null
+      leadsIdx: Array.isArray(entry.leads) ? entry.leads.slice() : null,
+      // The list names one WARLORD. Read by rules that pay out while it lives.
+      warlord: !!entry.warlord
     };
     Game.initGroups(u);
     this.units.push(u);
@@ -1236,7 +1242,10 @@ class Game {
       if (u.shot) return false;                                  // this turn
       if (u.shotTurn != null && (this.turnNo || 0) - u.shotTurn <= 1) return false;
     }
-    return this.areas.some(a => this.hasDense(a) && this.whollyInArea(u, a));
+    /* The December 2026 update widened the first condition from "one or more
+       dense terrain features" to "one or more light/dense terrain features". */
+    const hides = this.since('dec2026') ? a => this.isObscuring(a) : a => this.hasDense(a);
+    return this.areas.some(a => hides(a) && this.whollyInArea(u, a));
   }
 
   /**
@@ -1344,6 +1353,9 @@ class Game {
      ===================================================================== */
   /** Whether a game plays the army rules when its creator does not say (see the constructor). */
   static ARMY_RULES = false;
+  static SLATE = null;            // null | 'dec2026' — the default for a game that names none
+  /** True when the game is played at or after the named rules update. */
+  since(slate) { return slate === 'dec2026' ? this.slate === 'dec2026' : false; }
   static SIGHT = 'centre';        // 'centre' | 'models' — the default for a game that names none
   static SIGHT_CAP = 9;           // sight points per unit when asking "can it see at all"
   /** The rule THIS game is played under. */
@@ -1493,9 +1505,10 @@ class Game {
    * attacking model" is per-attacking-model in the rules; sampling both ends
    * would square the cost for a distinction that the blob cannot really honour.
    */
+  hasStealth(u) { return (u.def.abilities || []).some(x => /\bStealth\b/i.test(x.n)); }
   hasCover(shooter, target) {
     // Stealth (24.33) confers the benefit of cover outright
-    if ((target.def.abilities || []).some(x => /\bStealth\b/i.test(x.n))) return true;
+    if (this.hasStealth(target)) return true;
     const infantry = this.canHide(target);
     return this.modelPoints(target).every(pt => this.pointInCover(shooter, pt, infantry));
   }
@@ -4460,12 +4473,15 @@ class Game {
         }
 
         // 13.08 — the benefit of cover worsens the attack's BS by 1.
-        if (cover && !hasKw(w, 'Ignores Cover')) { bsMod -= 1; blk.note.push('target has cover (-1 BS)'); }
+        /* 24.18 since December 2026: against a unit with Stealth the ability
+           has no effect at all; against anything else it is as before. */
+        const ignCover = hasKw(w, 'Ignores Cover') && !(this.since('dec2026') && this.hasStealth(tgt));
+        if (cover && !ignCover) { bsMod -= 1; blk.note.push('target has cover (-1 BS)'); }
         /* 15.10 Smokescreen grants the benefit of cover, so it is the same
            bucket. `tgt.smokescreen && ...` matters: both sides are undefined on
            a bare test harness, and `undefined === undefined` handed EVERY attack
            in the statistical suite a cover penalty -- a 3+ became a 4+. */
-        else if (tgt.smokescreen && tgt.smokescreen === this.phase && !hasKw(w, 'Ignores Cover')) {
+        else if (tgt.smokescreen && tgt.smokescreen === this.phase && !ignCover) {
           bsMod -= 1; blk.note.push('Smokescreen: the target has cover (15.10)');
         }
 
@@ -5249,6 +5265,7 @@ class Game {
       missionState: (typeof MISSION_ACTIONS !== 'undefined') ? MISSION_ACTIONS.pack(this) : null,
       secState: this.secState || null,
       rules: this.rules || null,
+      slate: this.slate || null,       // the rules update in force, for the same reason as `sight` below
       phase: this.phase, activePlayer: this.activePlayer, firstPlayer: this.firstPlayer,
       deployTurn: this.deployTurn, log: this.log, gameOver: this.gameOver,
       /* 12.04 alternation state. Leaving this out made a battle saved during the
@@ -5326,6 +5343,7 @@ class Game {
     if (typeof MISSION_ACTIONS !== 'undefined') MISSION_ACTIONS.unpack(g, s.missionState);
     g.secState = s.secState || [null, null];
     g.rules = s.rules || null;
+    g.slate = s.slate || null;
     g.secLog = [[], []];
     g.actionsThisPhase = [[], []];
     g.actionsThisTurn = [[], []];

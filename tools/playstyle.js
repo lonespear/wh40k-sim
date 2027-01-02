@@ -35,6 +35,7 @@ const E = CTX.engine(['Game', 'FACTIONS', 'MISSIONS', 'DEPLOYMENTS', 'TERRAIN_LA
 const { Game, FACTIONS, MISSIONS, DEPLOYMENTS, TERRAIN_LAYOUTS, AI } = E;
 if (ARG.sight === 'models' || ARG.sight === 'centre') Game.SIGHT = ARG.sight;
 if (ARG.rules && ARG.rules !== 'off') Game.ARMY_RULES = true;       // --rules written
+if (ARG.slate && ARG.slate !== 'off') Game.SLATE = ARG.slate;             // --slate dec2026
 if (!fs.existsSync(path.join(ROOT, ARG.file))) { console.error('no ' + ARG.file + ' -- this tool plays the armies in that file'); process.exit(1); }
 const pack = JSON.parse(fs.readFileSync(path.join(ROOT, ARG.file), 'utf8'));
 for (const k of [ARG.a, ARG.b]) if (!pack.armies[k]) { console.error('no army "' + k + '" in ' + ARG.file + '; it has: ' + Object.keys(pack.armies).join(', ')); process.exit(1); }

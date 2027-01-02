@@ -201,6 +201,11 @@ pinned properly, in `strat_body.js`, and was checked to fail against the pre-fix
                                 #   Space Marine doctrines and a detachment's single re-roll;
                                 #   the AI's choices are legal; a game that was not asked for
                                 #   army rules plays none; one that was saves, loads and replays
+    node tests/slaterun.js      # the 9 December 2026 update: a game names the rules update it
+                                #   is played at and one that names none is at launch rules;
+                                #   hiding in light terrain; a gun that ignores cover against
+                                #   Stealth; the Warlord's Command point under its four names,
+                                #   paid in reserves and not when destroyed
     node tests/steprun.js       # a battle stepped one AI phase at a time (the game screen's
                                 #   "AI phase" button) ends on the same score, board and
                                 #   dice as one run in a single call; an AI phase undoes

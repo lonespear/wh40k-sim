@@ -223,6 +223,15 @@ Two switches change what you watch. Both are off until you tick them, and both a
   makes every one of these choices, for both sides, including yours**, and the log says what
   it chose; a picker for a human player is not built. `node tools/fx_report.js` lists what is
   played and what is not.
+  With army rules on, a list that names its Warlord also earns that Warlord's Command point:
+  one at the start of each battle round while the Warlord is not destroyed, if its datasheet
+  carries the ability (Strategic Commander, or a codex's own name for it).
+- **December 2026 rules**, on Battle Setup. Off, the core rules are the rulebook as it launched,
+  as in every earlier battle. On, they are read at the 9 December 2026 update: Infantry, Beasts
+  and Swarms can be hidden in a terrain area that has light terrain, not only dense; and a
+  weapon that ignores cover does nothing to a unit with Stealth. The setting is remembered and
+  is saved with the battle. On the tools it is `--slate dec2026`. What else that update changed,
+  and what the engine already did or does not play, is in the ledger (`docs/GLIDEPATH.md`).
 
 ## The Army Builder
 

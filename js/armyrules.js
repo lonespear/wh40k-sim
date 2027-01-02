@@ -374,10 +374,31 @@ const ARMY_RULES = (() => {
      ===================================================================== */
   function beginBattle(g) { if (g.rules) swearOath(g); }
 
+  /* ---- the Warlord's Command point ------------------------------------------
+     One mechanic under four names. Three codexes print it as their own faction
+     ability and the December 2026 update gave the rest "Strategic Commander":
+     a Warlord that carries it earns its player one Command point as each
+     battle round begins -- and, by the same update, nothing once that Warlord
+     has been destroyed. It is read off the datasheet, so a list whose data predates
+     the update pays nothing, which is what it was owed then. A Warlord that is
+     in reserves or aboard a transport is not destroyed, and is paid. */
+  const WARLORD_CP = ['strategic commander', 'da boss', 'aquila commander', 'transhuman strategist'];
+  const warlordOf = (g, p) => g.units.find(u => u.owner === p && u.warlord) || null;
+  const commands = u => !!u && (u.def.abilities || []).some(a => WARLORD_CP.includes(norm(a.n)));
+  function warlordCP(g, p) {
+    const w = warlordOf(g, p);
+    if (!commands(w) || w.dead) return false;
+    g.cp[p] += 1;
+    const name = (w.def.abilities.find(a => WARLORD_CP.includes(norm(a.n))) || {}).n;
+    say(g, p, `<b>${name}</b> — ${w.name} is the Warlord and is not destroyed: +1 CP.`);
+    return true;
+  }
+
   /** Start of a battle round, before the first turn of it. */
   function startRound(g) {
     if (!g.rules) return;
     for (const p of [g.firstPlayer || 0, 1 - (g.firstPlayer || 0)]) {
+      warlordCP(g, p);
       const s = st(g, p);
       if (s.chivalric) s.chivalric.lost = 0;
       blessingsRoll(g, p);
@@ -576,6 +597,10 @@ const ARMY_RULES = (() => {
     'waaagh!': 'advance re-rolls, riled up, the once-a-battle war cry, leaders who rile units',
     'blitz brigade': 'wagons re-roll a charge that reached nothing, and their advance roll is a 6',
     'flyboyz': '+1 to hit for riled-up aircraft and Deffkoptas (the reserves allowance is not played)',
+    'strategic commander': '+1 CP at the start of each battle round while the Warlord with it is not destroyed',
+    'da boss': '+1 CP at the start of each battle round while the Warlord with it is not destroyed',
+    'aquila commander': '+1 CP at the start of each battle round while the Warlord with it is not destroyed',
+    'transhuman strategist': '+1 CP at the start of each battle round while the Warlord with it is not destroyed',
     "martial ka'tah": 'units readied each Command phase; Calistus, Salvus, Dacatarai, Kaptaris and Rendax (Conservai is not played)',
     'solar watch': 'a charge after a fall back, and 2" of Move with Calistus',
     'code chivalric': 'the oath: three deeds, three qualities, and the command points for honour',
@@ -633,7 +658,7 @@ const ARMY_RULES = (() => {
   }
 
   const api = {
-    init, beginBattle, startRound, startTurn, endTurn, endRound, onKill, startFight, onAttack, rerolls, carnage,
+    WARLORD_CP, warlordOf, init, beginBattle, startRound, startTurn, endTurn, endRound, onKill, startFight, onAttack, rerolls, carnage,
     advanceRoll, chargeBonus, chargeReroll, chargeAfter, shootAfterFallBack, assaultAll, moveBonus, pileMax, ocBonus, ldBonus,
     inv, fnpMortal, keepsHidden, fx, holds, plays, has, riled, rilers, rile, useKatah, inKatah, blessed, quality, doctrine,
     blessingOptions, payable, summary, ask, fallback,

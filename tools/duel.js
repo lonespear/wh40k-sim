@@ -56,6 +56,7 @@ function wilson(k, n, z = 1.96) {
   const { Game, MISSIONS, DEPLOYMENTS, TERRAIN_LAYOUTS, AI } = E;
   if (A.sight === 'models') Game.SIGHT = 'models';
   if (A.rules && A.rules !== 'off') Game.ARMY_RULES = true;
+  if (A.slate && A.slate !== 'off') Game.SLATE = A.slate;
   const BOARDS = CTX.boardSet(TERRAIN_LAYOUTS, A.boards);
 
   const picked = sample(pool, A.lists, A.perFaction);
@@ -83,7 +84,7 @@ function wilson(k, n, z = 1.96) {
          '--lists', String(A.lists), '--perFaction', String(A.perFaction),
          '--seed', String(A.seed), '--heur', String(A.heur), '--boards', String(A.boards),
          '--rounds', String(A.rounds), '--mode', String(A.mode), '--sight', String(A.sight),
-         ...(A.base ? ['--base', String(A.base)] : []), ...(A.rules ? ['--rules', String(A.rules)] : [])],
+         ...(A.base ? ['--base', String(A.base)] : []), ...(A.rules ? ['--rules', String(A.rules)] : []), ...(A.slate ? ['--slate', String(A.slate)] : [])],
         { cwd: CTX.ROOT, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 },
         (e, out) => e ? rej(e) : res(out)))));
     const tot = outs.map(o => JSON.parse(o)).reduce((a, b) => ({

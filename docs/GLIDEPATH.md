@@ -2609,3 +2609,125 @@ rules added re-rolls to two gun lists; they did not make standing in the open co
 3. **Feel No Pain against mortal wounds**, the same way.
 4. The other armies' rules, starting with the ones the corpus draws.
 5. Then set-up in the engine, screens, and the learned policy, as before.
+
+## Addendum, 2027-01-02 — the December update
+
+The owner pointed out that Space Marines had a big update and that there was a December dataslate.
+Both were true and the simulator was behind both, in ways the last addendum did not say. This one
+says which, brings it up to date, and measures it.
+
+### 1. What the simulator was built on
+
+| Thing | Built on | Current |
+| --- | --- | --- |
+| Datasheets for the six lists | a community export stamped 4 December 2026 | the 9 December update, five days later |
+| Army and detachment rules in `js/armyrules.js` | the rules pages as read on 1 January 2027 | the same: already December |
+| Faction packs in the owner's `data/pdf/` | July and August 2026 | packs dated 9 December 2026 |
+| Core rules | the rulebook as launched | rules site v1.7, 9 December 2026 |
+| Points of the five opponent lists | whatever each list cost when it was played | Munitorum Field Manual, 9 December 2026 |
+| The 20 layout cards | the owner's own transcriptions, summer 2026 | Event Companion v1.4, 9 December 2026, which redrew 26 of the 45 cards |
+
+The Space Marines update is their October codex: Combat Doctrines in place of the old army rule,
+which is what the last addendum played, so that part was right. The December update is the rest.
+Its source here is the publisher's own update log, read on its rules site for each of the five
+armies and for the core rules. Points are second-hand: two trackers that agree for Orks, Custodes
+and Knights, the owner's own list export for World Eaters, and one tracker alone for Space
+Marines, which is the army whose points moved most.
+
+**Missed last time, and not the update's fault:** three of the codex armies (Orks, Custodes, Space
+Marines) already paid a Command point each battle round for a living Warlord under their own
+names for it. The last addendum played none of them.
+
+### 2. What December changed, and what was done about each
+
+| Change | In the engine |
+| --- | --- |
+| A Warlord with Strategic Commander earns 1 CP at the start of each battle round, and not while destroyed. Added to Angron and the Lord on Juggernaut, and to most big Knights | **played**, with army rules on, under all four names the ability has. The list has to name its Warlord. Paid in reserves |
+| 13.09: a model can be hidden in an area with light terrain, not only dense | **played**, behind the new setting |
+| 24.18: a weapon that ignores cover does nothing to a unit with Stealth | **played**, behind the new setting |
+| Knight Errant and Knight Paladin: more attacks on the chainsword and the gauntlet, both profiles | **data**: 4 and 12 become 5 and 15; 4 and 8 become 5 and 10 |
+| Points | **data**, and see 3 |
+| 17.01: monsters and vehicles pass through friendly monsters and vehicles | already so: friendly units never blocked a path here, which was generous before and is right now |
+| 17.03: blast weapons cannot pick an engaged monster or vehicle | already so, from an earlier ruling |
+| 18.05: an emergency disembark sets up within 3" of the wreck if it can | already so in effect: the engine takes the nearest open spot |
+| 24.35: a super-heavy walker passes through enemy monsters and vehicles, not Titanic ones; the Mobile choice costs D3 mortal wounds on a 1 | passing through: already so, and too generous by the Titanic exception. The Mobile choice: not played |
+| Code Chivalric pays 1 CP, or 2 if rolled for | already so: the last addendum read the December wording |
+| 12.08 consolidation, 09.07 desperate escape, unit splitting, solid terrain, drawing a line | not played, or no such decision in the engine |
+| Tactical Leader in place of older discounts | no unit in the six lists has it |
+| Determined Acquisition scoring | the card is the owner's transcription and is not in the tracked tree; it needs the two new conditions written into it on the laptop. No matchup here uses it |
+| 26 of 45 layout cards redrawn | **not done.** See "Not done" |
+
+The setting is `slate`: `null`, the default, is the rulebook as launched, and every number in this
+ledger before today was played at it; `'dec2026'` is the update. It is a tick box on Battle Setup
+and `--slate dec2026` on the tools, it is saved with a battle and written on a recording. With it
+off and the old army data, output is byte-identical to before (checked twice on the usual six
+games, and the first four games of last night's Knights run come back to the point).
+
+### 3. The lists are no longer legal, so they were cut
+
+Chop was built on December points and is 2,000 exactly. The other five were not.
+
+| List | At December points | Cut to fit | Now |
+| --- | --- | --- | --- |
+| Iron Hands gunline | 2,235 | one Storm Speeder Thunderstrike and one Impulsor | 1,990 |
+| Top World Eaters list | 2,060 | the Jakhals | 1,995 |
+| Custodes, bikes and dreadnoughts | 2,055 | the Witchseeker Squad | 1,995 |
+| Orks, rigs and planes | 2,025 | the enhancement on the third Kill Rig | 1,995 |
+| Imperial Knights, Freeblade | 2,000 | nothing | 2,000 |
+
+**These cuts are mine, not a player's.** Each is the smallest cut that fits and keeps the list's
+detachments. A real player would rebuild, and after a 235-point rise the Iron Hands player would
+rebuild a lot. The honest fix is lists taken from events played after 9 December. The army data
+before this change is kept beside the new file as `armies.2026-12-04.json` and reproduces every
+earlier number with `--file`.
+
+### 4. What it did
+
+Chop against each list, 60 games, seed 11, model sight, both seats `pvp`, army rules on. "Before"
+is last night's table. "December" is the new data with the setting on.
+
+| Chop against | Before | December | Opponent's VP margin, paired on the same seeds |
+| --- | --- | --- | --- |
+| Iron Hands | 40-19-1, 68% | 50-9-1, **85%** [73, 92] | −23.0 [−32.5, −13.4] |
+| Custodes | 48-12, 80% | 48-11-1, **81%** [70, 89] | −2.9 [−15.9, +10.1] |
+| Imperial Knights | 38-22, 63% | 34-25-1, **58%** [45, 69] | +4.9 [−3.6, +13.3] |
+| Orks | 32-27-1, 54% | 28-32, **47%** [35, 59] | +2.3 [−3.8, +8.5] |
+| World Eaters | 28-30-2, 48% | 38-22, **63%** [51, 74] | −9.6 [−19.2, +0.0] |
+| The four that are not World Eaters | 66% [60, 72] | **68%** [61, 73] | |
+
+- **One change is resolved: Iron Hands.** The list that won the world championship is 23 VP a
+  game worse without a Thunderstrike and an Impulsor. The top World Eaters list without its
+  Jakhals sits on the edge of its interval. Nothing else clears one, and the pooled number moved
+  two points.
+- **The two core rules behind the setting do nothing here.** The same runs with the setting off
+  end 50-9-1, 48-11-1, 34-25-1, 28-32 and 38-22: the same results to the game, and a fraction of
+  a VP apart in two of them. Hiding in light terrain could matter and does not on these 20 cards
+  with this AI, which is a statement about the cards and the AI as much as about the rule.
+- **The Command point is now in every game for both sides**, so it moves little: all six Warlords
+  have the ability. It would show against a list that loses its Warlord early.
+- The Custodes number is still not to be believed, for last night's reasons. Nothing here touched
+  them.
+- **A run thrown away.** The first run of this table was made on an army file that had been
+  regenerated without its transport capacities, so every squad walked. It read 80, 78, 57, 47 and
+  58 and is not in this ledger. The tell was one line missing from the rules checklist. The
+  generator now adds the capacities itself.
+
+### Not done
+
+- **The December layout cards.** 26 of the 45 were redrawn and the 20 the simulator plays on are
+  older than that. The matchups also run every list across all 20 cards, whatever the two
+  armies' dispositions are, when an event puts a pairing on its own three. This is now the
+  largest known gap between the table here and the table at an event.
+- Opponent lists from events after 9 December, in place of the cuts in 3.
+- The datasheet export is still the 4 December one with December's changes for these six lists
+  laid over it by hand. Any other army's December changes are not in it.
+- The other five core-rule changes marked not played in 2.
+- Checking the Warlord of the Knights list: the Lancer is assumed.
+
+### What this says to do next
+
+1. **The December cards, and each pairing on its own three.** The geometry exists outside the
+   tracked tree; it needs turning into the engine's layout form and checking against the cards.
+2. **Post-December lists** for the five opponents.
+3. Then last night's list: the Custodes list played properly, the AI's estimate reading
+   modifiers everywhere, Feel No Pain against mortal wounds.
