@@ -624,7 +624,10 @@ class Game {
         leader.def.weapons.map(w => Object.assign({}, w,
           { n: w.n + ' (' + leader.name + ')', bearers: w.bearers || leader.def.models, fromLeader: true }))),
       abilities: hostDef.abilities.concat(leader.def.abilities,
-                                          Game.leaderGrants(leader.def))
+                                          Game.leaderGrants(leader.def)),
+      // an army-wide rule sits on both datasheets; it must not count twice once they are one unit
+      fx: (hostDef.fx || []).concat(leader.def.fx || [])
+            .filter((x, i, all) => all.findIndex(y => JSON.stringify(y) === JSON.stringify(x)) === i)
     });
   }
 
@@ -2512,9 +2515,83 @@ class Game {
   }
 
   /** The weapons a unit actually fights with: one chosen profile + any Extra Attacks. */
-  meleeLoadout(u, chosen) {
-    const pick = chosen && this.choosableMelee(u).includes(chosen) ? chosen : this.bestMelee(u);
-    return (pick ? [pick] : []).concat(this.extraAttackWeapons(u));
+  meleeLoadout(u, chosen, target) {
+    const all = this.choosableMelee(u);
+    /* 04.01 is per MODEL, not per unit: "each model ... selects one of its melee
+       weapons". Picking one profile for the whole unit is only right when every
+       model carries the same weapon. A datasheet that says how many models carry
+       each weapon (`bearers`, from a roster) is a mixed unit -- a squad with
+       special weapons, or a Bodyguard with its Leader's weapons merged in -- and
+       picking one profile there silently dropped everyone else's attacks: ten
+       Berzerkers led by Kharn fought with Gorechild's 8 attacks and nothing else.
+       So when every choosable weapon states its bearers, each GROUP of bearers
+       fights. Profiles of one weapon (`alt`: strike / sweep) are alternatives for
+       the same models, so one of them is taken, the better against `target`. */
+    const counted = all.length > 1 && all.every(w => typeof w.bearers === 'number');
+    if (!counted) {
+      const pick = chosen && all.includes(chosen) ? chosen : this.bestMelee(u);
+      return (pick ? [pick] : []).concat(this.extraAttackWeapons(u));
+    }
+    const tk = (target && target.def && target.def.kw) || null;
+    const legal = w => !w.only || !tk || String(w.only).split('/').some(k => tk.includes(k));
+    const groups = new Map();
+    for (const w of all) {
+      const k = w.alt ? (w.fromLeader ? 'L:' : 'U:') + w.alt : 'W:' + w.n;
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(w);
+    }
+    const out = [];
+    for (const ws of groups.values()) {
+      if (chosen && ws.includes(chosen)) { out.push(chosen); continue; }
+      const ok = ws.filter(legal);
+      if (!ok.length) continue;
+      out.push(ok.length === 1 ? ok[0]
+        : ok.slice().sort((x, y) => this.meleeWorth(y, target) - this.meleeWorth(x, target))[0]);
+    }
+    return out.concat(this.extraAttackWeapons(u));
+  }
+
+  /** Expected damage of one bearer's attacks with `w`, against `t` when given. Ranks profiles only. */
+  meleeWorth(w, t) {
+    const a = parseDice(w.a), d = parseDice(w.d);
+    const avgA = a.flat + a.n * (a.sides + 1) / 2, avgD = d.flat + d.n * (d.sides + 1) / 2;
+    if (!t || !t.def) return avgA * avgD * (w.s + w.ap * 0.75) * (7 - Math.min(6, w.sk));
+    const hit = (7 - Math.max(2, Math.min(6, w.sk))) / 6;
+    const wound = (7 - woundTarget(w.s, t.def.t)) / 6;
+    const sv = Math.min(t.def.sv + w.ap, t.def.inv || 7);
+    const fail = Math.min(1, Math.max(0, (sv - 1) / 6));
+    const cleave = hasKw(w, 'Cleave') ? (kwVal(w, 'Cleave') || 1) * Math.floor((t.models || 1) / 5) : 0;
+    return (avgA + cleave) * hit * wound * fail * Math.min(avgD, t.def.w || 1);
+  }
+
+  /**
+   * A weapon as it applies against ONE target. 11th edition prints conditional
+   * weapon abilities -- "[LETHAL HITS: non-MONSTER/VEHICLE]", "[SUSTAINED HITS 2:
+   * MONSTER/VEHICLE]" -- and datasheets with two [ANTI-] abilities. Conditional
+   * ones live in `w.kwIf` ({kw, on}), so nothing that reads `w.kw` sees them
+   * until they are resolved here; of several [ANTI-] abilities only the one the
+   * target answers to is kept, because antiSpec() reads the first it finds.
+   * Returns `w` ITSELF when nothing is conditional: bearers() compares weapons
+   * by identity.
+   */
+  static weaponVs(w, tgt) {
+    const antis = (w.kw || []).filter(k => k.startsWith('Anti-'));
+    if (!w.kwIf && antis.length < 2) return w;
+    const tk = (tgt && tgt.def && tgt.def.kw) || [];
+    const holds = cond => {
+      const neg = /^non-/i.test(cond);
+      const any = String(cond).replace(/^non-/i, '').split('/').some(k => tk.includes(k.trim().toUpperCase()));
+      return neg ? !any : any;
+    };
+    let kw = (w.kw || []).slice();
+    if (antis.length > 1) {
+      const hit = antis.find(k => { const m = /^Anti-(.+?)\s+\d/.exec(k); return m && tk.includes(m[1].toUpperCase()); });
+      kw = kw.filter(k => !k.startsWith('Anti-')).concat([hit || antis[0]]);
+    }
+    for (const c of (w.kwIf || [])) if (holds(c.on)) kw.push(c.kw);
+    const out = Object.assign({}, w, { kw, _of: w._of || w });
+    delete out.kwIf;
+    return out;
   }
 
   /* =====================================================================
@@ -2565,7 +2642,7 @@ class Game {
   resolveMelee(u, targets, chosen) {
     const tg = (targets || []).filter(t => t && !t.dead && this.meleeTargets(u).includes(t));
     if (!tg.length) return [];
-    const weapons = this.meleeLoadout(u, chosen);
+    const weapons = this.meleeLoadout(u, chosen, tg[0]);
     if (!weapons.length) return [];
     const reports = [];
     for (const w of weapons) {
@@ -3751,6 +3828,234 @@ class Game {
 
   /* ================= THE ATTACK SEQUENCE ================= */
 
+  /* =====================================================================
+     FX — DATASHEET ABILITIES READ OFF THEIR WORDING
+     ---------------------------------------------------------------------
+     The attack sequence below used to know a handful of datasheet abilities
+     by one phrasing each ("add 1 to its Strength"). 11th edition datasheets
+     are terse and regular instead -- "this unit's melee attacks have +1 S",
+     "ranged attacks that target this unit have -1 D" -- so the abilities that
+     only move dice can be READ rather than hand-wired one datasheet at a time.
+
+     readFx(def) turns each ability into zero or more effects:
+
+        who    'att' (the unit attacking) or 'def' (the unit being attacked)
+        phase  'M', 'R' or null for both
+        aura   { r, kw, notBig } when it reaches friendly units within r"
+        cond   charged / leading / tgtKw / tgtNotKw / tGtT / sGtT / closest /
+               damaged / half / equip / charWeapon / notEpic
+        eff    hit, wound, ap, dmg, str, att, rrHit, rrWound, rrDmg, grant[]
+        choice true when the text asks the player to decide or is once per
+               battle: it is reported, and NOT applied, because a policy has
+               to choose when.
+
+     Nothing here is applied silently and nothing is dropped silently:
+     fxReport(def) lists every ability as modelled / decision / unread / other,
+     and tools/fx_report.js prints that per army. "unread" means the text talks
+     about dice and no pattern matched -- that list is the work queue.
+
+     A datasheet may also carry `fx` directly (already in this shape). That is
+     how a detachment rule reaches every unit it names without pretending to
+     be a datasheet ability.
+     ===================================================================== */
+  static FX_DICE = /hit roll|wound roll|\bap\b|armour penetration|damage|attacks characteristic|re-roll|\[(?:sustained|lethal|devastating|lance|ignores cover|assault)|invulnerable|[+-]\d ?(?:s|d|a)\b|strength/;
+  static FX_CHOICE = /once per (?:battle|turn)|you can select one of the following|you can use this ability|select one (?:visible )?(?:enemy|friendly)|at the start of the first battle round|while a model is affected by this ability/;
+
+  static readAbility(a) {
+    const raw = String((a && a.d) || '');
+    const t = raw.toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/[\u2010\u2011]/g, '-').replace(/\s+/g, ' ').replace(/ ([.,:;)])/g, '$1').replace(/\( /g, '(').trim();
+    const name = String((a && a.n) || '');
+    if (!t) return { fx: [], status: 'other' };
+    const f = { src: name, who: 'att', phase: null, aura: null, kwReq: null, cond: {}, eff: {}, weapon: null,
+                choice: Game.FX_CHOICE.test(t) || /once per/i.test(name) };
+    let m;
+    // ---- what the whole ability is about: who it helps, how far it reaches, which phase
+    if (/attacks that target (?:this|your) unit|attack is made against this unit/.test(t)) f.who = 'def';
+    if ((m = /while a friendly ([a-z' -]+?) unit is within (\d+)" of this (?:unit|model)/.exec(t))) f.aura = { r: +m[2], kw: m[1].toUpperCase(), notBig: false };
+    else if ((m = /friendly ([a-z' -]+?) units (\(excluding [^)]*\) )?within (\d+)" of this (?:unit|model)/.exec(t))) f.aura = { r: +m[3], kw: m[1].toUpperCase(), notBig: !!m[2] };
+    const melee = /melee attack|melee weapons|fight phase/.test(t), ranged = /ranged attack|ranged weapons|shooting phase/.test(t);
+    if (melee && !ranged) f.phase = 'M'; else if (ranged && !melee) f.phase = 'R';
+    const always = {};
+    if ((m = /while an? ([a-z' -]+?) model is leading this unit/.exec(t))) always.ledBy = m[1].toUpperCase();
+    if ((m = /if this model is equipped with an? (.+?) and an? (.+?),/.exec(t))) always.equip = [m[1], m[2]];
+    const unsupported = /within range of one or more objective markers/.test(t);
+
+    const condOf = s => {
+      const c = {};
+      let k;
+      if (/made a charge move this turn|makes a charge move/.test(s)) c.charged = true;
+      if (/while this model is leading a unit/.test(s)) c.leading = true;
+      if (/targets? an? (?:monster|vehicle)\s*(?:or|\/)\s*(?:monster|vehicle)/.test(s)) c.tgtKw = ['MONSTER', 'VEHICLE'];
+      if (/targets? a unit \(excluding monsters? and vehicles?\s*\)/.test(s)) c.tgtNotKw = ['MONSTER', 'VEHICLE'];
+      if (/with a t greater than this unit's t/.test(s)) c.tGtT = true;
+      if (/with a s greater than this unit's t/.test(s)) c.sGtT = true;
+      if ((k = /targets the closest eligible target(?: within (\d+)")?/.exec(s))) c.closest = k[1] ? +k[1] : 999;
+      if (/targets? a unit[^.]*that is below half-strength/.test(s)) c.tgtHalf = true;
+      else if (/below half-strength/.test(s)) c.half = true; else if (/below starting strength/.test(s)) c.damaged = true;
+      return c;
+    };
+    const effOf = s => {
+      const e = {}, n = x => +x;
+      let k;
+      if ((k = /\+(\d) to hit rolls|add (\d) to the hit roll/.exec(s))) e.hit = n(k[1] || k[2]);
+      if ((k = /-(\d) to hit rolls|subtract (\d) from the hit roll/.exec(s))) e.hit = -n(k[1] || k[2]);
+      if ((k = /\+(\d) to wound rolls|add (\d) to the wound roll/.exec(s))) e.wound = n(k[1] || k[2]);
+      if ((k = /-(\d) to wound rolls|subtract (\d) from the wound roll/.exec(s))) e.wound = -n(k[1] || k[2]);
+      if ((k = /\+(\d) s\b/.exec(s))) e.str = n(k[1]);
+      if ((k = /\+(\d) ap\b|improve the armour penetration characteristic of that attack by (\d)/.exec(s))) e.ap = n(k[1] || k[2]);
+      if ((k = /improve the damage characteristic of that attack by (\d)|\+(\d) d\b/.exec(s))) e.dmg = n(k[1] || k[2]);
+      if ((k = /-(\d) d\b/.exec(s))) e.dmg = -n(k[1]);
+      if (/re-roll a hit roll of 1|re-roll hit rolls of 1/.test(s)) e.rrHit = 1; else if (/re-roll the hit roll/.test(s)) e.rrHit = 'all';
+      if (/re-roll a wound roll of 1|re-roll wound rolls of 1/.test(s)) e.rrWound = 1;
+      if (/re-roll damage rolls/.test(s)) e.rrDmg = true;
+      const grants = [];
+      s.replace(/\[([a-z -]+?)( \d)?\]/g, (_, g, v) => { grants.push(g.replace(/\b\w/g, c => c.toUpperCase()).replace('Twin-Linked', 'Twin-linked') + (v || '')); return ''; });
+      if (grants.length) e.grant = grants;
+      if ((k = /(?:improve|add) (?:the attacks characteristic of melee weapons equipped by (?:the bearer|this model) by (\d)|(\d) to the attacks characteristic of melee weapons equipped by this model)/.exec(s))) e.att = n(k[1] || k[2]);
+      else if ((k = /melee attacks have \+(\d) a\b/.exec(s))) e.att = n(k[1]);
+      return e;
+    };
+
+    const out = [];
+    // bonuses to Attacks that name a weapon or a profile read off the whole text
+    const perProfile = [...t.matchAll(/add (\d) to the attacks characteristic of this model's (.+?) profile/g)];
+    if (perProfile.length) {
+      const c = Object.assign({}, always, condOf(t));
+      for (const p of perProfile) out.push(Object.assign({}, f, { cond: c, eff: { att: +p[1] }, weapon: p[2].replace(/\s*-\s*/g, ' ').trim() }));
+    } else if ((m = /this unit's ([a-z' -]+?) weapon has \+(\d) a for each model embarked within this unit \(to a maximum of \+(\d+) a/.exec(t))) {
+      out.push(Object.assign({}, f, { cond: always, eff: { attPerEmbarked: +m[2], attMax: +m[3] }, weapon: m[1].trim() }));
+    } else {
+      /* Sentence by sentence. A sentence with an effect and a condition of its own
+         stands alone ("If that attack targets a MONSTER or VEHICLE unit, add 1 to
+         the Wound roll"). One with an effect and no condition -- the second bullet
+         of "...can: Re-roll hit rolls of 1. Re-roll wound rolls of 1." -- inherits
+         the condition of the sentence that introduced the list. */
+      let stem = {};
+      for (const sent of t.split(/(?<=[.;:])\s+/)) {
+        const c = condOf(sent), e = effOf(sent);
+        const own = Object.keys(c).length > 0;
+        if (!Object.keys(e).length) { if (own) stem = c; continue; }
+        out.push(Object.assign({}, f, { cond: Object.assign({}, always, own ? c : stem), eff: e }));
+        if (own) stem = c;
+      }
+    }
+    if (out.some(x => x.eff.att) && !f.phase) out.forEach(x => { if (x.eff.att && !x.weapon) x.phase = 'M'; });
+
+    let status;
+    if (!out.length) status = f.choice ? 'decision' : (Game.FX_DICE.test(t) ? 'unread' : 'other');
+    else if (f.choice) status = 'decision';
+    else if (unsupported) status = 'unread';
+    else status = 'modelled';
+    return { fx: status === 'modelled' ? out : [], parsed: out, status };
+  }
+
+  /** Every effect a datasheet carries: its own `fx` plus what its abilities read as. Cached per def. */
+  static readFx(def) {
+    if (!Game._fxCache) Game._fxCache = new WeakMap();
+    let c = Game._fxCache.get(def);
+    if (c) return c;
+    c = { fx: (def.fx || []).filter(x => !x.choice).slice(), report: [] };
+    for (const x of (def.fx || [])) c.report.push({ n: x.src, status: x.choice ? 'decision' : (x.approx ? 'approximated' : 'modelled'), fx: [x] });
+    const seen = new Set();
+    for (const a of (def.abilities || [])) {
+      if (seen.has(a.n)) continue;
+      seen.add(a.n);
+      const r = Game.readAbility(a);
+      // a datasheet can mark an ability as one of several the player picks from (`choice`),
+      // or as applied under a stated simplification (`approx`)
+      const status = a.choice ? 'decision' : (a.approx && r.status === 'modelled' ? 'approximated' : r.status);
+      if (!a.choice) c.fx.push(...r.fx);
+      c.report.push({ n: a.n, status, fx: r.parsed || [], src: a.src || '', note: a.note || '' });
+    }
+    Game._fxCache.set(def, c);
+    return c;
+  }
+  static fxReport(def) { return Game.readFx(def).report; }
+
+  static fxDamaged(u) {
+    const gs = Game.ensureGroups ? Game.ensureGroups(u) : (u.groups || []);
+    const left = gs.reduce((s, x) => s + Math.max(0, (x.n - 1) * x.w + x.cur), 0);
+    const full = (u.def.profileMix || [{ models: u.def.models, w: u.def.w }]).reduce((s, p) => s + p.models * p.w, 0) || 1;
+    return left / full;
+  }
+
+  fxHolds(f, att, tgt, w, isMelee, S) {
+    if (f.phase === 'M' && !isMelee) return false;
+    if (f.phase === 'R' && isMelee) return false;
+    const self = f.who === 'def' ? tgt : att, c = f.cond || {};
+    if (f.kwReq && !f.kwReq.every(k => self.def.kw.includes(k))) return false;
+    if (f.weapon && !String(w.n).toLowerCase().replace(/[^a-z0-9]+/g, ' ').includes(f.weapon.replace(/[^a-z0-9]+/g, ' ').trim())) return false;
+    if (c.charged && !att.charged) return false;
+    if (c.leading && !(self.leaders && self.leaders.length)) return false;
+    if (c.ledBy && !(self.leaders || []).some(l => l.def.kw.includes(c.ledBy) || String(l.name).toUpperCase().includes(c.ledBy))) return false;
+    if (c.tgtKw && !c.tgtKw.some(k => tgt.def.kw.includes(k))) return false;
+    if (c.tgtNotKw && c.tgtNotKw.some(k => tgt.def.kw.includes(k))) return false;
+    if (c.tGtT && !(tgt.def.t > att.def.t)) return false;
+    if (c.sGtT && !(S > tgt.def.t)) return false;
+    if (c.charWeapon && !(w.fromLeader || (att.def.kw.includes('CHARACTER') && !(att.leaders && att.leaders.length)))) return false;
+    if (c.notEpic && att.def.kw.includes('EPIC HERO')) return false;
+    if (c.damaged && !(Game.fxDamaged(self) < 1)) return false;
+    if (c.half && !(Game.fxDamaged(self) < 0.5)) return false;
+    if (c.tgtHalf && !(Game.fxDamaged(tgt) < 0.5)) return false;
+    if (c.equip && !c.equip.every(nm => self.def.weapons.some(x => x.n.toLowerCase().includes(nm)))) return false;
+    if (c.closest) {
+      const d = this.gap(att, tgt);
+      if (d > c.closest) return false;
+      if (this.live(1 - att.owner).some(o => o !== tgt && this.gap(att, o) < d - 0.01)) return false;
+    }
+    return true;
+  }
+
+  /** What every applicable effect adds up to for one weapon of `att` against `tgt`. */
+  fxFor(att, tgt, w, isMelee) {
+    const out = { hit: 0, wound: 0, ap: 0, dmg: 0, str: 0, att: 0, rrHit: null, rrWound: null, rrDmg: false, grant: [], any: false, src: [] };
+    if (!att || !att.def || !tgt || !tgt.def) return out;
+    const take = f => {
+      const e = f.eff;
+      out.hit += e.hit || 0; out.wound += e.wound || 0; out.ap += e.ap || 0; out.dmg += e.dmg || 0;
+      out.str += e.str || 0; out.att += e.att || 0;
+      if (e.attPerEmbarked) out.att += Math.min(e.attMax || 99, e.attPerEmbarked * (att.cargo || []).reduce((s, u) => s + (u.dead ? 0 : u.models), 0));
+      if (e.rrHit) out.rrHit = (out.rrHit === 'all' || e.rrHit === 'all') ? 'all' : 1;
+      if (e.rrWound) out.rrWound = (out.rrWound === 'all' || e.rrWound === 'all') ? 'all' : 1;
+      if (e.rrDmg) out.rrDmg = true;
+      if (e.grant) out.grant.push(...e.grant);
+      out.any = true; out.src.push(f.src);
+    };
+    const mine = Game.readFx(att.def).fx;
+    for (const f of mine) if (f.who === 'att' && !f.aura && this.fxHolds(f, att, tgt, w, isMelee, w.s)) take(f);
+    // auras: a unit is within range of its own aura
+    for (const o of (this._fxAuraUnits(att.owner))) {
+      for (const f of Game.readFx(o.def).fx) {
+        if (!f.aura || f.who !== 'att') continue;
+        if (!att.def.kw.includes(f.aura.kw)) continue;
+        if (f.aura.notBig && (att.def.kw.includes('MONSTER') || att.def.kw.includes('VEHICLE'))) continue;
+        if (o !== att && this.gap(att, o) > f.aura.r) continue;
+        if (this.fxHolds(f, att, tgt, w, isMelee, w.s)) take(f);
+      }
+    }
+    const S = w.s + out.str;
+    for (const f of Game.readFx(tgt.def).fx) if (f.who === 'def' && !f.aura && this.fxHolds(f, att, tgt, w, isMelee, S)) take(f);
+    return out;
+  }
+  _fxAuraUnits(p) {
+    return this.units.filter(u => u.owner === p && !u.dead && u.deployed && !u.merged && !u.embarkedIn &&
+                                  Game.readFx(u.def).fx.some(f => f.aura));
+  }
+
+  /** The weapon as this attack uses it: S, AP and granted abilities applied; the roll modifiers ride along in `_fx`. */
+  fxWeapon(att, tgt, w, isMelee) {
+    const fx = this.fxFor(att, tgt, w, isMelee);
+    if (!fx.any) return w;
+    const kw = (w.kw || []).slice();
+    for (const g of fx.grant) {
+      const base = g.replace(/ \d+$/, '');
+      if (!kw.some(k => k === base || k.startsWith(base + ' '))) kw.push(g);
+    }
+    const d = parseDice(w.d);
+    fx.rrAvg = d.flat + d.n * (d.sides + 1) / 2;
+    return Object.assign({}, w, { s: w.s + fx.str, ap: Math.max(0, w.ap + fx.ap), kw, _fx: fx, _of: w._of || w });
+  }
+
   bearers(u, w) {
     // An imported roster tells us exactly how many models carry each weapon.
     // Scale that down as the unit takes casualties.
@@ -3762,7 +4067,8 @@ class Game {
     }
     if (w.bearers === 'all') return u.models;
     const sameType = u.def.weapons.filter(x => x.type === w.type);
-    if (sameType[0] === w) return u.models;           // the standard weapon: everyone has it
+    // a weapon resolved against a target (weaponVs / fxWeapon) is a copy; `_of` is the one on the datasheet
+    if (sameType[0] === (w._of || w)) return u.models;  // the standard weapon: everyone has it
     return Math.max(1, Math.floor(u.models / 5));      // special / heavy weapons
   }
 
@@ -3770,7 +4076,8 @@ class Game {
     const n = this.bearers(u, w);
     let bonus = 0;
     if (hasKw(w, 'Rapid Fire') && this.gap(u, target) <= w.rng / 2) bonus += kwVal(w, 'Rapid Fire');
-    if (hasKw(w, 'Blast')) bonus += Math.floor(target.models / 5);
+    // 11e prints [BLAST X]: X attacks per five models. Plain [BLAST] is X = 1.
+    if (hasKw(w, 'Blast')) bonus += Math.floor(target.models / 5) * (kwVal(w, 'Blast') || 1);
     /* 24.06 [CLEAVE X] — the melee analogue of Blast, but it applies only "if
        you only selected one target for all of that weapon's attacks". With
        melee multi-targeting (04.02) that is no longer always true, so a weapon
@@ -3779,6 +4086,7 @@ class Game {
       bonus += kwVal(w, 'Cleave') * Math.floor(target.models / 5);
     }
     if (w.type === 'M' && u.charged && u.def.abilities.some(a => /add 1 to its Attacks/i.test(a.d))) bonus += 1;
+    bonus += (w._fx || this.fxFor(u, target, w, w.type === 'M')).att;   // abilities read off their wording, see FX
 
     // random Attacks characteristics are rolled separately for each bearer
     let total = 0;
@@ -3793,6 +4101,7 @@ class Game {
    */
   resolveAttacks(att, tgt, weapons, isMelee, opts) {
     opts = opts || {};
+    weapons = weapons.map(w => this.fxWeapon(att, tgt, Game.weaponVs(w, tgt), isMelee));   // see weaponVs() and FX
     const report = { attacker: att.name, target: tgt.name, blocks: [], totalDamage: 0, slain: 0, mortals: 0 };
     let carriedDamage = 0;
 
@@ -3905,6 +4214,7 @@ class Game {
         }
 
         // datasheet abilities, sorted by their own wording
+        if (w._fx && w._fx.hit) { hitMod += w._fx.hit; blk.note.push(`${w._fx.hit > 0 ? '+' : ''}${w._fx.hit} to hit (${w._fx.src.join(', ')})`); }
         if (tgt.def.abilities.some(a => /subtract 1 from the Hit roll/i.test(a.d)) && !isMelee) hitMod -= 1;
         if (isMelee && this.live(att.owner).some(o => o !== att &&
             /add 1 to Hit rolls in the Fight phase/i.test(o.def.abilities.map(x => x.d).join(' ')) &&
@@ -3967,8 +4277,10 @@ class Game {
             ? 'indirect, stationary and spotted: hits on 4+ (10.07)'
             : 'indirect: hits on 6 (10.07)');
         }
+        const rrHit = w._fx && w._fx.rrHit;
         for (let i = 0; i < ac.total; i++) {
-          const r = d6(this.rand);
+          let r = d6(this.rand);
+          if (rrHit && r !== 6 && (r === 1 || r < target) && (rrHit === 'all' || r === 1)) r = d6(this.rand);
           if (r === 6) { critHits++; hits++; hitDice.push({ v: r, res: 'crit' }); }
           else if (r >= target && r !== 1) { hits++; hitDice.push({ v: r, res: 'pass' }); }
           else hitDice.push({ v: r, res: 'fail' });
@@ -3999,6 +4311,7 @@ class Game {
       const need = woundTarget(S, tgt.def.t);
       let wmod = 0;
       if (hasKw(w, 'Lance') && att.charged) wmod += 1;
+      if (w._fx) wmod += w._fx.wound;
       /* The glossary cap names WOUND rolls as well as hit rolls (see the two-bucket
          note in the hit sequence above for the text and where it comes from). Only
          [LANCE] feeds wmod today, so this cannot bind either -- it is here so that
@@ -4020,6 +4333,8 @@ class Game {
       for (let i = 0; i < hits; i++) {
         let res = rollWound();
         if (res === 'fail' && hasKw(w, 'Twin-linked')) { woundDice.pop(); res = rollWound(); }
+        else if (res === 'fail' && w._fx && w._fx.rrWound &&
+                 (w._fx.rrWound === 'all' || woundDice[woundDice.length - 1].v === 1)) { woundDice.pop(); res = rollWound(); }
         if (res === 'crit') { if (hasKw(w, 'Devastating Wounds')) devast++; else wounds++; }
         else if (res === 'pass') wounds++;
       }
@@ -4058,12 +4373,17 @@ class Game {
         if (!g) { saveDice.push({ v: r, res: 'pass' }); continue; }   // unit already wiped
         groupsHit.add(g.name);
         let need = Math.min(7, Math.max(2, g.sv + ap));
-        if (g.inv && g.inv < need) need = g.inv;
+        // an ion shield and its kin: "against ranged attacks only" (def.invRanged)
+        if (g.inv && g.inv < need && !(isMelee && tgt.def.invRanged)) need = g.inv;
         const saved = need <= 6 && r >= need && r !== 1;
         if (saved) { saveDice.push({ v: r, res: 'pass' }); continue; }
         saveDice.push({ v: r, res: 'fail' });
         failed++;
         let dmg = rollDice(w.d, this.rand).total + meltaBonus;
+        if (w._fx) {
+          if (w._fx.rrDmg && typeof w.d === 'string' && dmg - meltaBonus < w._fx.rrAvg) dmg = rollDice(w.d, this.rand).total + meltaBonus;
+          dmg = Math.max(1, dmg + w._fx.dmg);
+        }
         if (tgt.def.abilities.some(a => /subtract 1 from the Damage/i.test(a.d))) dmg = Math.max(1, dmg - 1);
         dmgTotal += dmg;
         slainHere += this.applyDamage(tgt, [dmg], 0, g).slain;
