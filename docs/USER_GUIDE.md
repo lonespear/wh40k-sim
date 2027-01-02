@@ -197,8 +197,19 @@ Two switches change what you watch. Both are off until you tick them, and both a
   it each phase. On, it also does three things a player does: a squad in a transport gets out
   when a charge is in reach and rides until then; a melee unit stands just outside the enemy's
   reach until it can strike first; and a melee unit in reserve arrives at the end of the
-  opponent's Movement phase by Rapid Ingress. It is `AI.CFG.pvp`, and it can be changed in the
-  middle of a battle. `docs/GLIDEPATH.md` has what it does to results.
+  opponent's Movement phase by Rapid Ingress. It plays to the two secondary cards in its hand: a
+  square, an objective, a kill or an action is worth more when a card pays for it. It spends a
+  command point to re-roll a charge that was worth making and fell short. And it sets its units
+  up wholly inside the deployment zone, which is the rule (without the switch the AI sets its
+  forward units up on the front edge, half outside). It is `AI.CFG.pvp`, and it can be changed
+  in the middle of a battle; the set-up part only counts if it is ticked before the armies are
+  set up. `docs/GLIDEPATH.md` has what it does to results.
+
+  One more behaviour is built and is **not** part of this switch, because it loses games in
+  the simulator: `AI.CFG.deploy = true` in the browser console, before set-up, makes the AI put
+  its cheap units down first and its most valuable last and out of sight of the enemy's zone,
+  and choose its scout moves once it knows who has the first turn. It looks more like a
+  player's set-up. The ledger entry for 2027-01-01 (night) has why it is left off.
 - **Sight between models**, on Battle Setup. Off, the engine draws one sight line between unit
   centres, as every earlier battle was played. On, sight is between models, one clear line is
   enough, and only the models that can see the target fire (core rules 06.01, 13.10, 04.02).

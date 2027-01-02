@@ -183,6 +183,16 @@ pinned properly, in `strat_body.js`, and was checked to fail against the pre-fix
                                 #   is on, a melee unit stands off, a reserve arrives in the
                                 #   opponent's turn; and a battle with a loaded transport
                                 #   saves and undoes
+    node tests/decrun.js        # AI switches H11 deploy, H12 cards, H13 reroll: cheap units
+                                #   are set up first and the dearest last, wholly inside the
+                                #   zone; hiding is worth what the enemy's guns are worth;
+                                #   scout moves come after the roll for first turn and a
+                                #   driver may choose them; a card in hand raises the square,
+                                #   objective, kill or action it pays for, by the engine's own
+                                #   scorer, and no card outside the AI's list of position
+                                #   cards moves when a unit does; a charge that fell short is
+                                #   re-rolled for 1 CP and one that was made never is. The
+                                #   card tests skip, and say so, without the transcribed cards
     node tests/steprun.js       # a battle stepped one AI phase at a time (the game screen's
                                 #   "AI phase" button) ends on the same score, board and
                                 #   dice as one run in a single call; an AI phase undoes

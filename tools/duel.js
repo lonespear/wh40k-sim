@@ -5,6 +5,7 @@
  *   node tools/duel.js --games 200
  *   node tools/duel.js --games 200 --heur off      # A/A control: should be ~50%
  *   node tools/duel.js --games 600 --heur pvp --sight models   # under sight between models (06.01)
+ *   node tools/duel.js --base ride,stage,ingress --heur deploy,cards   # several at once, on top of a shared base
  *
  * WHY A DUEL AND NOT A WIN RATE AGAINST THE CORPUS. `tools/rank_lists.js`
  * measures lists with the AI held fixed. This measures the AI with the lists
@@ -29,11 +30,11 @@ const { execFile } = require('child_process');
 
 function args() {
   const a = { games: 100, lists: 8, perFaction: 2, seed: 1, heur: 'missionAware',
-              boards: 'published', rounds: 5, workers: 1, shard: null, mode: 'true', sight: 'centre' };
+              boards: 'published', rounds: 5, workers: 1, shard: null, mode: 'true', sight: 'centre', base: '' };
   const v = process.argv.slice(2);
   for (let i = 0; i < v.length; i++) {
     const k = v[i].replace(/^--?/, '');
-    if (k === 'heur' || k === 'boards' || k === 'shard' || k === 'mode' || k === 'sight') a[k] = v[++i];
+    if (k === 'heur' || k === 'boards' || k === 'shard' || k === 'mode' || k === 'sight' || k === 'base') a[k] = v[++i];
     else if (k in a) a[k] = +v[++i];
   }
   return a;
@@ -80,7 +81,8 @@ function wilson(k, n, z = 1.96) {
         [__filename, '--shard', (k + 1) + '/' + A.workers, '--games', String(A.games),
          '--lists', String(A.lists), '--perFaction', String(A.perFaction),
          '--seed', String(A.seed), '--heur', String(A.heur), '--boards', String(A.boards),
-         '--rounds', String(A.rounds), '--mode', String(A.mode), '--sight', String(A.sight)],
+         '--rounds', String(A.rounds), '--mode', String(A.mode), '--sight', String(A.sight),
+         ...(A.base ? ['--base', String(A.base)] : [])],
         { cwd: CTX.ROOT, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 },
         (e, out) => e ? rej(e) : res(out)))));
     const tot = outs.map(o => JSON.parse(o)).reduce((a, b) => ({
@@ -124,8 +126,12 @@ function wilson(k, n, z = 1.96) {
          deployAll scores ground with objWeight too — a policy that only
          switches on after deployment is a different policy. */
       const ON = A.mode === 'invert' ? 'invert' : true;
-      AI.CFG[A.heur === 'off' ? 'missionAware' : A.heur] =
-        A.heur === 'off' ? false : (heurSeat === 0 ? [ON, false] : [false, ON]);
+      /* --heur takes one switch or several (a,b,c): the seat under test has all of them.
+         --base names switches BOTH seats have, so a new behaviour can be tried on top of the
+         ones already accepted: --base ride,stage,ingress --heur deploy. */
+      for (const h of String(A.base || '').split(',').filter(Boolean)) AI.CFG[h] = true;
+      for (const h of (A.heur === 'off' ? [] : String(A.heur).split(',').filter(Boolean)))
+        AI.CFG[h] = heurSeat === 0 ? [ON, false] : [false, ON];
       AI.deployAll(g);
       AI.playGame(g, { sides: [0, 1] });
       if (!g.gameOver) { err++; continue; }
@@ -137,7 +143,7 @@ function wilson(k, n, z = 1.96) {
       dPrim.push(prim(heurSeat) - prim(1 - heurSeat));
     } catch (e) { err++; }
   }
-  AI.CFG.missionAware = false;
+  for (const h of String(A.heur + ',' + (A.base || '')).split(',').filter(x => x && x !== 'off')) AI.CFG[h] = false;
 
   if (A.shard) { process.stdout.write(JSON.stringify({ win, loss, draw, err, noCard, dVP, dPrim })); return; }
   report({ win, loss, draw, err, noCard, dVP, dPrim });

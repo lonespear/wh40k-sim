@@ -1888,11 +1888,17 @@ class Game {
   }
 
   beginBattle() {
-    // Resolve Pre-battle Abilities comes after deployment and before the battle
-    this.resolveScoutMoves();
+    /* Determine the first turn, THEN resolve pre-battle abilities. The two used to run the other
+       way round. 24.32 only says a scout move happens in "the Resolve Pre-battle Abilities step",
+       and the mission sequence is not among the sections in data/rules_core.json, so the order
+       here is taken from play: in a real 11th-edition game (docs/GLIDEPATH.md, 2027-01-01
+       evening) the roll-off comes first and each player scouts knowing who has the first turn,
+       which is most of what a scout move is decided on. A scout move rolls nothing, so the dice
+       are drawn at the same point in the stream either way and no seeded game changes. */
     const r0 = d6(this.rand), r1 = d6(this.rand);
     this.firstPlayer = r0 >= r1 ? 0 : 1;
     this.say('sys', `Roll-off for first turn: ${r0} vs ${r1} — <b>${this.armyNames[this.firstPlayer]}</b> takes the first turn.`);
+    this.resolveScoutMoves();
     this.round = 1;
     this.activePlayer = this.firstPlayer;
     this.phase = 'command';
@@ -3902,6 +3908,14 @@ class Game {
     for (const p of [0, 1]) {
       for (const u of this.units) {
         if (u.owner !== p || !this.canScout(u)) continue;
+        /* A driver may choose where a unit scouts to (js/ai.js does, under `deploy`):
+           `false` is "stay where it is", a point is tried, and anything else -- no chooser, no
+           answer, or a point the rules refuse -- falls through to the default below. */
+        if (typeof this.scoutChooser === 'function') {
+          const c = this.scoutChooser(u);
+          if (c === false) continue;
+          if (c && !this.scoutMove(u, c.x, c.y)) continue;
+        }
         const max = this.scoutDistance(u);
         const o = this.objectives.slice()
           .sort((a, b) => this.gapToArea(u, a.area) - this.gapToArea(u, b.area))[0];

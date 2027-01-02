@@ -2244,3 +2244,190 @@ about this ledger and is not made here.
 4. Then the learned policy. `js/env.js` is the environment, `tools/playstyle.js` is the check that
    what it learns is the game and not an exploit of the simulator, and every item above is
    something it would otherwise learn to exploit.
+
+## Addendum, 2027-01-01 (night) — set-up, the cards in hand and the re-roll; and the set-up that looked right and lost
+
+The evening entry ended with a list: deployment first, the cards as a plan third. This entry does
+both and adds the Command Re-roll H5 left out. Two of the three hold up. The first version of the
+third, deployment, is the most instructive result of the day, because it was the one that looked
+most like a player and it lost.
+
+### 1. Three changes outside the AI, none of which moves a seeded game
+
+- **The roll for first turn now comes before scout moves** (`Game.beginBattle`). It came after.
+  24.32 places a scout move in the step for pre-battle abilities and says nothing about the roll,
+  and the mission sequence is not among the 129 sections in `data/rules_core.json`, so the order is
+  taken from play: in the reference game both players scouted already knowing who had the first
+  turn, and that is most of what a scout move is decided on. **This is sourced from a recording,
+  not from text, and wants checking against the mission sequence when it is transcribed.** A scout
+  move rolls nothing, so the dice are drawn at the same point in the stream either way.
+- **`g.scoutChooser(u)`**: a driver may say where a unit scouts to. `false` is "stay", a point is
+  tried, and no chooser, no answer, or a point the rules refuse all fall through to what the engine
+  has always done (every scout straight at the nearest objective).
+- **`SECONDARY.compile` remembers** each clause it has matched. Asking what a card would pay from
+  every square a unit might stand on re-matched each clause against about forty patterns each
+  time.
+
+With every switch off, `tools/matchup.js --a chop --b knights_freeblade --games 6 --seed 3` prints
+the same bytes as before the branch.
+
+**Found, and fixed only on the AI's side: the engine does not hold set-up to the zone.**
+`Game.deployUnit` tests the unit's centre. The rule is wholly within, and the old AI sets its
+forward units up on the front edge, so they stand half outside: in the one set-up
+`tests/decrun.js` prints, four units of five. It also costs those units their scout move, because
+`canScout` (24.32) does ask for the whole footprint. A new switch, `zone`, makes the AI set up
+wholly inside. The engine's looser test is left alone here because tightening it moves every
+seeded game in this ledger, and that wants its own entry.
+
+### 2. H11 `deploy`
+
+What a player does at set-up and the policy did not. `deploy` implies `zone`.
+
+- **Order.** Units went down in roster order. Now the cheapest goes first and what the AI values
+  most goes last, with the most of the enemy on the table to read.
+- **Sight.** `exposure(g, u)` is the share of the enemy's deployment zone that can see a place
+  (24 look-outs; nearer ones count for more; 13.09 Hidden is the engine's test). At set-up that
+  zone is all that is known about where most of the enemy's guns will be. A unit pays for it by
+  what it is worth and by `gunShare`: how much of the enemy army's damage is dealt at range, read
+  off the whole roster, which is open before a model is set up. Against an army of axes, standing
+  in the open costs about a seventh of what it costs against a gun line.
+- **What is already on the table**: guns that can see and reach the place, and, for a unit that
+  does not itself fight, charges.
+- **Scout moves**, chosen by the same score once the first turn is known: a charge the scout can
+  make first is paid for, a charge the enemy can make first is charged for.
+
+It was built twice. The first version also charged every unit, fighters included, for every
+enemy charge and gun already on the table at the weight H9 uses in the game, and paid melee
+units for targets in reach. The second, which is what is in the tree, is the old `placeScore`
+with the four things above added to it, so the old forward pressure is kept. Section 5 has what
+happened to each.
+
+### 3. H12 `cards`
+
+The cards in hand were scored when they happened to be true. Now they are asked. Every question
+goes to `SECONDARY.scoreCard`, the function the engine itself scores with, so there is no second
+copy of any card's wording in `js/ai.js` to drift from the first:
+
+- **A square**: what the position cards would pay with this unit standing here, at the end of our
+  turn and (at 0.6) of theirs.
+- **An objective**: what the hand pays with it held, less what it pays without. A card about one
+  named objective raises that objective and no other, and nothing in the AI knows which card
+  that is.
+- **A kill**: what the hand pays with this unit among the turn's kills, less what it pays already.
+  So a tactical card that wants one character is worth nothing on the second, and the fixed
+  version of the same card, which pays for each, is worth the same on every one.
+- **An action**: the AI has always started an action it found itself able to. It never went
+  anywhere to be able to. Now the action system is asked whether this unit could start one from
+  here, and the answer is worth more to a cheap unit than to one with better things to do.
+
+Two cards pay only once several units are in place (a presence in three table quarters; more
+units than the enemy in no man's land), so the first unit to go gets partial credit. That counting
+is the only card logic restated in the AI. The list of position cards (`CARD_POS`) is there only
+to save work, and `tests/decrun.js` checks it against the cards: a card outside it whose score
+moves when a unit is moved fails the suite.
+
+### 4. H13 `reroll`
+
+15.02, the first of the five stratagems H5 left out for want of "a hook at the moment of a roll".
+`takeCharge` makes the roll, so the hook is there. A charge that was worth making
+(`REROLL_WORTH`), reached nothing, and needs no more than an 8 is rolled again for 1 CP.
+
+### 5. What it did
+
+On the corpus, 8 lists, published boards, sight between models. Every row has H8-H10 on for
+**both** seats (`--base ride,stage,ingress`) and the named switches on for one, so each is the new
+thing against this evening's policy and not against the old one.
+
+| one seat also has | games | W-L-D | win rate, decisive | total VP | primary VP |
+|---|---|---|---|---|---|
+| `deploy` (first version) + `cards` + `reroll` | 600 | 243-354-3 | **40.7% [36.8, 44.7]** | **-7.22 [-10.76, -3.67]** | **-5.74 [-8.29, -3.18]** |
+| `cards` + `reroll` | 300 | 165-134-1 | 55.2% [49.5, 60.7] | +3.08 [-2.16, +8.31] | +0.78 [-2.90, +4.45] |
+| `deploy` (second version) | 300 | 130-164-6 | **44.2% [38.7, 49.9]** | **-8.72 [-13.93, -3.51]** | **-6.29 [-10.01, -2.57]** |
+| `deploy`, both seats with `zone` | 300 | 137-162-1 | 45.8% [40.3, 51.5] | -3.78 [-8.76, +1.19] | -3.43 [-6.99, +0.13] |
+| `zone` | 300 | 148-151-1 | 49.5% [43.9, 55.1] | -1.89 [-6.91, +3.13] | -1.96 [-5.55, +1.63] |
+
+No new A/A control was run; the evening's, under the same sight rule, read 53.1% [49.1, 57.1].
+
+**`deploy` loses, and it loses on objectives.** The first version lost outright. One pairing, 20
+games, with the switch on for one army at a time, says how: Chop alone with it on went from 15-4
+to 9-10, its units out of its own zone after its first turn from 59% to 41%, its primary from 50
+VP to 35. It had set a melee army up at the back of its zone. Custodes alone with it on went from
+4 wins to 9, so it is not that the score is wrong for everyone; it is wrong for the army that has
+to cross the table. The second version keeps the old forward pressure and does not charge a
+fighter for standing near a fighter, and still reads 44.2%. Against an opponent that is also set
+up legally it reads 45.8% [40.3, 51.5], which 300 games do not separate from even; but three duels
+lean the same way and the primary differential leans with them. **`deploy` stays off and is not
+part of `pvp`.**
+
+**Being legal costs nothing that 300 games can see.** `zone` alone against an opponent standing
+half outside its zone: 49.5%. It goes into `pvp`, because it is the rule.
+
+**`cards` and `reroll` are not worse and are not shown to be better**: 55.2% [49.5, 60.7] against
+an A/A of 53.1%. They go into `pvp` on what they do to the shape of a game, below, and on being
+things a player does. They were not duelled apart.
+
+So `pvp` is now H8, H9, H10, H12, H13 and `zone`. Chop against Custodes, 20 games, both sides,
+beside the real game (`tools/playstyle.js`):
+
+| | H8-H10 (evening) | `pvp` now | the real game |
+|---|---|---|---|
+| nearest enemy at set-up, median unit | 15.8", 14.6" | 19.3", 16.4" | |
+| games with a charge in round 1 | 70%, 70% | 65%, 60% | no, yes |
+| inside a likely charge after own turn 1 | 42%, 67% | 36%, 55% | |
+| Command Re-rolls, a game | 0, 0 | 0.7, 2.4 | used by both |
+| stratagems, a game | 8.4, 7.3 | 8.3, 8.3 | about 10, 11 |
+| VP from secondary cards | 19, 12 | 20, 16 | 30, 25 |
+| final VP | 69, 39 | 63, 48 | 57, 58 |
+| units left | 4.2, 1.6 | 3.0, 2.5 | 5, 1 |
+
+The score, the cards' share of it and stratagem use move toward the real game, and units left
+moves away from it. None of them gets there: the cards still pay two thirds of what two players
+took from them, most games still open with a charge, and the winner's margin is still 39 VP where
+the real game's was 1.
+
+Chop against each list, 60 games, seed 11, `--strip approx`, both sides, the same seeds as the
+evening's table:
+
+| Chop against | H8-H10, both sides | `pvp` now, both sides |
+|---|---|---|
+| Orks | 20-40, 33% [23, 46] | 22-36-2, 38% [27, 51] |
+| Custodes | 33-26, 56% [43, 68] | 32-28, 53% [41, 65] |
+| Iron Hands | 40-20, 67% [54, 77] | 45-15, 75% [63, 84] |
+| Imperial Knights | 24-35, 41% [29, 53] | 30-30, 50% [38, 62] |
+| World Eaters | 27-33, 45% [33, 58] | 34-24-2, 59% [46, 70] |
+
+Pooled over the four that are not World Eaters: 49.2% [43, 55], now 54.2% [48, 60]. In no pairing
+is the game-for-game difference in who wins separated from zero.
+
+### 6. What the set-up result says about the simulator
+
+This is a reading, not a measurement. Hiding at set-up is what a player does because exposed
+units get shot off the table before they act. In this simulator they mostly do not: the (later)
+entry found about a fifth of the wounds a gun line has in range are dealt, and nothing here yet
+plays an army's own rules. Meanwhile primary is scored by standing on objectives, and a unit that
+starts out of sight starts further from them. So hiding pays its price in
+full and buys little. If that is right, the fault is in what the table punishes, not in the idea,
+and **a policy trained here would learn not to hide either**: which is the case for fixing the
+environment before training on it. The `deploy` duel is now the test for that: when shooting is
+what it is on a table, this row should turn.
+
+The first version failed for a second reason that is the AI's own. It knew a unit could be
+charged and did not know a unit could be screened, so the only answer it had to an enemy's reach
+was distance. A player's answer is a cheap unit in the way.
+
+### Not done
+
+- `cards` and `reroll` were duelled together, not apart; `deploy`'s parts (order, sight, scouts)
+  were not separated.
+- No A/A control on this tree.
+- The reference is still one game.
+- The order of the first-turn roll and scout moves is taken from that game, not from text.
+
+### What this says to do next
+
+1. **Shooting as it is on a table**: the army rules as written, from the faction packs in
+   `data/pdf/`. Then re-run the `deploy` row.
+2. **Set-up wholly within the zone in the engine**, for every driver, with the ledger's seeded
+   numbers re-run on it.
+3. **Screens**: a unit that stands where an enemy's charge would have to go.
+4. Then the learned policy, as before.

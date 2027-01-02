@@ -303,6 +303,54 @@ const AI = (() => {
   const rideOn = p => seatOn('ride')(p) || pvpOn(p);
   const stageOn = p => seatOn('stage')(p) || pvpOn(p);
   const ingressOn = p => seatOn('ingress')(p) || pvpOn(p);
+  const deployOn = p => seatOn('deploy')(p);                       // NOT under pvp: it loses (GLIDEPATH, 2027-01-01 night)
+  const zoneOn = p => seatOn('zone')(p) || deployOn(p) || pvpOn(p);
+  const cardsOn = p => seatOn('cards')(p) || pvpOn(p);
+  const rerollOn = p => seatOn('reroll')(p) || pvpOn(p);
+
+  /* ==================================================================
+     H11, H12, H13 — SET-UP, THE CARDS, AND THE RE-ROLL
+     ------------------------------------------------------------------
+     After H8-H10 the score built the way a real game's does and the
+     opening got worse: three games in four had a charge in round 1, where
+     the real melee army made none. Staging starts from where the armies
+     were set up, and both set up at the front of their zones, in roster
+     order, in the open.
+
+     H11 `deploy`. Three things a player does at set-up and this did not.
+     ORDER: the cheap units go down first and the ones the game turns on
+     go down last, when most of the enemy is on the table to be read.
+     SIGHT: a unit is charged for how much of the enemy's deployment zone
+     can see the spot, by what it is worth -- at set-up that zone is the
+     only thing known about where the enemy's guns will be -- and for
+     every enemy gun and enemy charge already on the table. So the hammer
+     goes behind a ruin and the screen does not. SCOUTS: the engine moved
+     every scout straight at the nearest objective. The roll for first
+     turn is made before scout moves, so a scout now goes forward if its
+     side has the first turn and to cover if it has not.
+
+     H12 `cards`. The secondary cards were scored when they happened to
+     be true. A player reads the two in hand and spends units on them.
+     Position cards are asked the direct question -- SECONDARY.scoreCard,
+     the function the engine itself scores with, on the board as it would
+     be with this unit on this square -- so there is no second copy of any
+     card's wording here to drift from the first. Cards about holding
+     particular objectives raise what those objectives are worth, and
+     cards about kills raise what those targets are worth to shoot and
+     charge.
+
+     H13 `reroll`. 15.02 Command Re-roll, the first of the five H5 left
+     out ("needs a hook at the moment of a roll"). takeCharge makes the
+     roll, so the hook is there: a charge worth making that fell short is
+     rolled again for 1 CP when the second roll has a fair chance.
+
+     Per seat, default OFF.
+
+     `pvp` is H8, H9, H10, H12, H13 and `zone` (set up wholly inside the deployment zone, which
+     is the rule and which Game.deployUnit does not insist on). It is NOT H11. `deploy` was
+     built twice and lost the corpus duel both times, and again with both seats set up legally
+     -- docs/GLIDEPATH.md, 2027-01-01 (night), has the three duels and what they say about the
+     simulator. It stays as its own switch for that reason and for the next attempt. */
 
   /* ==================================================================
      H8, H9, H10 — THREE THINGS A PERSON DOES THAT THIS POLICY DID NOT
@@ -620,7 +668,295 @@ const AI = (() => {
   const seeShare = (g, a, b) => (sightModels(g) && g.sightShare) ? g.sightShare(a, b, false)
                                                                 : (g.hasLos(a, b) ? 1 : 0);
 
+  /* ------------------------------------------------------ H12: the cards */
+  const CARD_W = 2;               // score per VP: holding a no man's land objective weighs 9 and pays about 4
+  /* The cards whose score moves when a unit does. This list is only there to save work -- every
+     card could be asked -- and tests/decrun.js checks it against the cards themselves: a card
+     outside it whose score changes when a unit is moved fails the suite. */
+  const CARD_POS = new Set(['behind-enemy-lines', 'centre-ground', 'outflank', 'engage-on-all-fronts',
+                            'display-of-might', 'beacon']);
+  const AT_TURN_END = [['end-of-turn', 1], ['end-of-opponent-turn', 0.6]];    // theirs comes after they have moved
+  const AT_A_KILL   = [['end-of-any-turn', 1], ['end-of-turn', 1]];           // the second is "while this card is active"
+  function hand(g, p) {
+    if (typeof SECONDARY === 'undefined' || !SECONDARY.data || !g.secState) return null;
+    const st = g.secState[p];
+    return (st && st.active && st.active.length) ? st : null;
+  }
+  /** What the cards in hand would pay, scored now by the engine's own scorer, at these moments. */
+  function handVP(g, p, st, moments, only) {
+    let v = 0;
+    for (const slug of st.active) {
+      if (only && !only.has(slug)) continue;
+      const card = SECONDARY.data.missions[slug];
+      if (!card) continue;
+      for (const [when, w] of moments) v += w * SECONDARY.scoreCard(g, p, card, st.mode, when).vp;
+    }
+    return v;
+  }
+  /** VP the position cards in hand would pay with the board as it stands. */
+  function cardVP(g, p) {
+    const st = hand(g, p);
+    return st ? handVP(g, p, st, AT_TURN_END, CARD_POS) : 0;
+  }
+  /* Two cards pay only once SEVERAL units are in place, so the first unit to go has nothing to
+     climb: a presence in three table quarters, and more units than the enemy in no man's land.
+     These give it a step. The counting is the engine's (js/secondaries.js); only the partial
+     credit is ours. */
+  function cardSteps(g, p) {
+    const st = hand(g, p);
+    if (!st) return 0;
+    let v = 0;
+    const mine = g.live(p).filter(u => !u.battleShocked && !g.isAircraft(u) && !u.embarkedIn);
+    if (st.active.includes('engage-on-all-fronts')) {
+      const q = new Set();
+      for (const u of mine) {
+        if (Math.hypot(u.x - g.w / 2, u.y - g.h / 2) - u.radius <= 6) continue;
+        const left = u.x < g.w / 2, top = u.y < g.h / 2;
+        if ((left ? u.x + u.radius < g.w / 2 : u.x - u.radius >= g.w / 2) &&
+            (top ? u.y + u.radius < g.h / 2 : u.y - u.radius >= g.h / 2)) q.add((left ? 0 : 1) + (top ? 0 : 2));
+      }
+      v += [0, 0.5, 1.5, 0, 0][q.size];               // three and four are paid by the card itself
+    }
+    if (st.active.includes('display-of-might')) {
+      const nml = u => !g.inZone(u.x, u.y, 0) && !g.inZone(u.x, u.y, 1);
+      const a = mine.filter(nml).length;
+      const b = g.live(1 - p).filter(u => !u.battleShocked && !g.isAircraft(u) && nml(u)).length;
+      if (a <= b) v += Math.max(0, 1.5 - 0.5 * (b - a));   // closing the gap is worth something
+    }
+    return v;
+  }
+  /**
+   * Extra weight the cards in hand put on holding this objective: what they would pay with it
+   * held, less what they would pay without. Asked of the engine's scorer, so a card about "your
+   * tempting target", "your home objective" or "each objective guarded" needs no line here.
+   * Worked out once for each state of the table.
+   */
+  function cardObjective(g, o, p) {
+    const st = hand(g, p);
+    if (!st || o.razed) return 0;
+    let h = 0;
+    for (const x of g.objectives) h = h * 3 + (x.held === 0 ? 0 : x.held === 1 ? 1 : 2);
+    const all = g._aiCardObj || (g._aiCardObj = [null, null]);
+    let C = all[p];
+    if (!C || C.h !== h || C.round !== g.round || C.turn !== g.activePlayer || C.a0 !== st.active[0] || C.a1 !== st.active[1]) {
+      C = all[p] = { h, round: g.round, turn: g.activePlayer, a0: st.active[0], a1: st.active[1], by: new Map() };
+      for (const x of g.objectives) {
+        if (x.razed) continue;
+        const was = x.held;
+        let v = 0;
+        try {
+          x.held = p;                       const held = handVP(g, p, st, AT_TURN_END);
+          x.held = was === p ? null : was;  const lost = handVP(g, p, st, AT_TURN_END);
+          v = Math.max(0, held - lost) * CARD_W;
+        } finally { x.held = was; }
+        C.by.set(x.id, v);
+      }
+    }
+    return C.by.get(o.id) || 0;
+  }
+  /**
+   * Extra worth the cards in hand put on destroying this enemy unit: what they would pay with it
+   * among this turn's kills, less what they pay already. So a card that wants one character is
+   * worth nothing on the second, and nothing here knows which card wants what.
+   */
+  function cardKill(g, e, p) {
+    const st = hand(g, p);
+    const log = st && g.killLog && g.killLog[p];
+    if (!log) return 0;
+    const all = g._aiCardKill || (g._aiCardKill = [null, null]);
+    let C = all[p];
+    if (!C || C.n !== log.length || C.round !== g.round || C.turn !== g.activePlayer || C.a0 !== st.active[0] || C.a1 !== st.active[1])
+      C = all[p] = { n: log.length, round: g.round, turn: g.activePlayer, a0: st.active[0], a1: st.active[1],
+                     base: handVP(g, p, st, AT_A_KILL), by: new Map() };
+    if (C.by.has(e.uid)) return C.by.get(e.uid);
+    let v = 0;
+    log.push(e);
+    try { v = Math.max(0, handVP(g, p, st, AT_A_KILL) - C.base) * CARD_W; } finally { log.pop(); }
+    C.by.set(e.uid, v);
+    return v;
+  }
+  /**
+   * What the action cards in hand pay a unit for standing where it could start one. The AI has
+   * always STARTED an action it found itself able to (takeShooting); it never went anywhere to
+   * be able to. Whether it could is the action system's own test, asked as if it were the
+   * Shooting phase. An action costs a unit its shooting, so the units that do them are the ones
+   * with least to lose: the worth falls as the unit's own output rises.
+   */
+  function cardAction(g, u, p) {
+    const st = hand(g, p);
+    if (!st || typeof MISSION_ACTIONS === 'undefined' || !g.missionState) return 0;
+    const was = g.phase;
+    let acts = [];
+    g.phase = 'shooting';
+    try { acts = MISSION_ACTIONS.available(g, p, u) || []; } catch (e) { acts = []; } finally { g.phase = was; }
+    let v = 0;
+    const seen = new Set();
+    for (const a of acts) {
+      if (!st.active.includes(a.slug) || seen.has(a.slug)) continue;
+      seen.add(a.slug);
+      const card = SECONDARY.data.missions[a.slug];
+      let pays = 0;
+      if (card) for (const b of card.blocks) if (b.mode === st.mode) for (const cl of b.clauses) pays = Math.max(pays, cl.vp || 0);
+      v += pays;
+    }
+    return v ? v * CARD_W * 0.5 / (1 + threat(g, u) * 0.25) : 0;
+  }
+  /** What a target is worth to this player: what it is, plus what a card in hand pays for it. */
+  const prize = (g, e, p) => killValue(g, e) + (cardsOn(p) ? cardKill(g, e, p) : 0);
+
+  /* ------------------------------------------------------ H11: set-up */
+  /** What is lost with a unit: itself and whatever rides in it. */
+  function worthOf(g, u) {
+    let v = killValue(g, u);
+    for (const c of (u.cargo || [])) if (!c.dead) v += killValue(g, c);
+    return v;
+  }
+  /**
+   * How much of an army's killing is done at range, 0 to 1. Lists are open, so this is read
+   * off the whole roster -- what is in reserve and in transports as well as what is on the
+   * table -- before a model is set up. It decides how much hiding is worth: nobody hides from
+   * an army with no guns, and everybody hides from a gun line.
+   */
+  function gunShare(g, p) {
+    const c = g._aiGun || (g._aiGun = []);
+    if (c[p] != null) return c[p];
+    let r = 0, m = 0;
+    for (const u of g.units) {
+      if (u.owner !== p || u.dead || u.merged) continue;
+      const dummy = { def: { t: 5, sv: 3, inv: 0, kw: [], abilities: [], fnp: 0, w: 2, models: 5 },
+                      models: 5, groups: null, x: u.x || 0, y: u.y || 0, radius: 1, owner: 1 - p };
+      try { for (const w of g.meleeLoadout(u, null)) { const d = weaponDamage(g, u, dummy, w, true); if (Number.isFinite(d)) m += d; } } catch (e) { /* ignore */ }
+      for (const w of (u.def.weapons || [])) {
+        if (w.type !== 'R') continue;
+        try { const d = weaponDamage(g, u, dummy, w, false); if (Number.isFinite(d)) r += d; } catch (e) { /* ignore */ }
+      }
+    }
+    c[p] = (r + m) > 0 ? r / (r + m) : 0.5;
+    return c[p];
+  }
+  /** A handful of places inside a deployment zone to look out from. */
+  function watchers(g, p) {
+    const W = g._aiWatch || (g._aiWatch = []);
+    if (W[p]) return W[p];
+    const z = g.zones[p], xs = z.map(q => q.x), ys = z.map(q => q.y);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const out = [];
+    for (let i = 0; i < 6; i++) for (let j = 0; j < 4; j++) {
+      const x = x0 + (i + 0.5) * (x1 - x0) / 6, y = y0 + (j + 0.5) * (y1 - y0) / 4;
+      if (!g.inZone(x, y, p)) continue;
+      out.push({ x, y, radius: 0.5, models: 1, owner: p, deployed: true, formation: 'huddle', facing: 0, shot: true,
+                 def: { kw: [], weapons: [], abilities: [], m: 6, models: 1, w: 1 } });
+    }
+    W[p] = out;
+    return out;
+  }
+  /**
+   * How much of the enemy's deployment zone can see this unit where it stands, 0 to 1; nearer
+   * counts for more. Asked for every square a unit might be set up on, so under sight between
+   * models it draws a line from each look-out to three of the unit's models (its two ends and
+   * its middle) and not to all of them: an estimate of what can be seen, which is all set-up
+   * has to go on. 13.09 Hidden is the engine's test.
+   */
+  function exposure(g, u) {
+    const W = watchers(g, 1 - u.owner);
+    const models = typeof g.sightRule === 'function' && g.sightRule() === 'models';
+    let B = null, Q = null;
+    if (models) {
+      B = g.sightBlockers();
+      Q = g.sightPoints(u, false);
+      if (Q.length > 3) Q = [Q[0], Q[Q.length >> 1], Q[Q.length - 1]];
+    }
+    const hidden = g.isHidden(u);
+    const far = (typeof Game !== 'undefined' && Game.DETECTION_RANGE) || 0;
+    let seen = 0, all = 0;
+    for (const o of W) {
+      const d = Math.hypot(o.x - u.x, o.y - u.y), w = d <= 36 ? 1 : d <= 48 ? 0.5 : 0.2;
+      all += w;
+      let sees = false;
+      try {
+        if (hidden && g.gap(o, u) > far) sees = false;
+        else if (models) {
+          const from = o._eye || (o._eye = g.sightPoints(o, false)[0]);
+          sees = Q.some(q => g.sightClear(from, q, B));
+        } else sees = g.hasLos(o, u);
+      } catch (e) { sees = false; }
+      if (sees) seen += w;
+    }
+    return all ? seen / all : 0;
+  }
+  function setupDamage(g, a, b, melee) {
+    const m = g._aiSetup || (g._aiSetup = new Map()), k = a.uid + '>' + b.uid + (melee ? 'm' : 'r');
+    if (!m.has(k)) m.set(k, safeDamage(g, a, b, melee ? g.meleeLoadout(a, null, b) : (a.def.weapons || []).filter(w => w.type === 'R'), melee));
+    return m.get(k);
+  }
+  /**
+   * A place to stand before the battle starts: everything placeScore already weighs (the
+   * objectives, forward or back by what the unit is, cover, spacing), and then what it did not.
+   *
+   * `tempo` says what is known about the first turn: null at set-up (nobody knows), true when
+   * this unit's side has it, false when the enemy does -- which is the case for a scout move.
+   *
+   *   SIGHT, at set-up only: how much of the enemy's zone can see the place, by what the unit
+   *   is worth and by how much of the enemy army is guns.
+   *   GUNS already on the table that can see it and reach it.
+   *   CHARGES from what is already on the table, for a unit that does not itself fight. A
+   *   unit that does fight is not charged for standing near an enemy that fights: at set-up
+   *   that threat runs both ways, and the version of this that charged for it set a melee
+   *   army up at the back of its zone and lost the game on objectives (docs/GLIDEPATH.md,
+   *   2027-01-01 night). Once the first turn is known the two are different questions, and a
+   *   scout is paid for a charge it can make first and charged for one the enemy can.
+   */
+  function placeScoreSetUp(g, u, x, y, tempo) {
+    const p = u.owner;
+    let s = placeScore(g, u, x, y, isMeleeUnit(g, u) || reach(u) < 18);
+    const risk = tempo == null ? 0.5 : tempo ? 0.25 : 1;
+    const ox = u.x, oy = u.y; u.x = x; u.y = y;
+    try {
+      const melee = fights(g, u), worth = worthOf(g, u), rw = Math.max(1, remainingWounds(u));
+      if (tempo == null) s -= exposure(g, u) * (2 + Math.min(10, worth * 0.25)) * (0.25 + 1.5 * gunShare(g, 1 - p));
+      for (const e of g.live(1 - p)) {
+        const gp = g.gap(u, e);
+        const shot = setupDamage(g, e, u, false);
+        if (shot && gp <= reach(e)) {
+          const see = seeShare(g, e, u);
+          if (see) s -= Math.min(shot * see / rw, 1) * worth * 0.42 * risk;
+        }
+        if (fights(g, e) && (!melee || tempo === false)) {
+          const back = setupDamage(g, e, u, true), their = reachOdds(gp, e.def.m || 6);
+          if (back && their) s -= Math.min(back / rw, 1) * worth * their * STAGE_RISK * risk;
+        }
+        if (melee && tempo === true) {
+          const out = setupDamage(g, u, e, true), mine = reachOdds(gp, u.def.m || 6);
+          if (out && mine) s += Math.min(out / Math.max(1, remainingWounds(e)), 1) * killValue(g, e) * mine * 0.8;
+        }
+      }
+    } finally { u.x = ox; u.y = oy; }
+    return s;
+  }
+  /** 24.32 -- where a unit scouts to, once the roll for first turn is known. false = stay. */
+  function chooseScout(g, u) {
+    const p = u.owner;
+    if (!deployOn(p)) return undefined;                       // the engine's default
+    const max = g.scoutDistance(u), first = g.firstPlayer === p;
+    const SAFE = (typeof Game !== 'undefined' && Game.SCOUT_SAFE) || 8;
+    let best = { s: placeScoreSetUp(g, u, u.x, u.y, first), stay: true };
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      for (const f of [1, 0.66, 0.33]) {
+        const x = u.x + Math.cos(a) * max * f, y = u.y + Math.sin(a) * max * f;
+        if (g.canStandAt(u, x, y)) continue;
+        if (g.pathCrossesDense(u, u.x, u.y, x, y)) continue;
+        const fp = g.fpFrom(u, x, y);
+        if (g.units.some(t => t.owner !== p && !t.dead && t.deployed && g.fpSepBetween(fp, t) <= SAFE)) continue;
+        const sc = placeScoreSetUp(g, u, x, y, first);
+        if (sc > best.s + 0.25) best = { s: sc, x, y };
+      }
+    }
+    return best.stay ? false : { x: best.x, y: best.y };
+  }
+
   const DISEMBARK = 3;            // 18.04, rapid and tactical
+  const REROLL_WORTH = 2;         // a charge has to be worth this much before a command point is spent rolling it again
   const STAGE_NEXT = 0.45;        // a charge next turn is worth less than one now: they move first
   const STAGE_RISK = 0.6;         // being charged, against charging (0.8) -- they strike first, we strike back
   /** The damage model asked about a unit that is not on the table (embarked, or in reserve). */
@@ -653,10 +989,14 @@ const AI = (() => {
       // Scored on ocInArea, not "the blob overlaps" — 14.02 counts the models
       // actually inside, so a unit parked half off the objective contributes
       // half of what it looks like it does, and the AI has to want to be ON it.
+      const cards = cardsOn(p);
+      // H12 -- what the position cards in hand pay with this unit standing here
+      if (cards && !u.battleShocked) s += (cardVP(g, p) + cardSteps(g, p)) * CARD_W + cardAction(g, u, p);
       let bestPull = 0;
       for (const o of g.objectives) {
-        const w = objWeight(g, o, p);
+        let w = objWeight(g, o, p);
         if (!w) continue;
+        if (cards) w += cardObjective(g, o, p);
         const held = g.ocInArea(u, o.area);
         if (held > 0) {
           s += w * (1 + Math.min(1.5, held / 4));
@@ -976,7 +1316,7 @@ const AI = (() => {
           const frac = committed
             ? Math.min((prior + dm) / rw, 1) - Math.min(prior / rw, 1)
             : Math.min(dm / rw, 1);
-          let v = frac * killValue(g, t);
+          let v = frac * prize(g, t, p);
           if (g.hasCoverFast(u, t)) v *= 0.8;
           if (ty === 'indirect') v *= 0.5;          // hits on 6 unless spotted
           // finishing a unit off is worth more than spreading damage around
@@ -1015,7 +1355,7 @@ const AI = (() => {
         if (g.gap(u, t) > 11) continue;
         const out = look(T.melee, u, t);
         const back = damage(g, t, u, g.meleeLoadout(t, null), true);
-        const net = Math.min(out / Math.max(1, remainingWounds(t)), 1) * killValue(g, t)
+        const net = Math.min(out / Math.max(1, remainingWounds(t)), 1) * prize(g, t, p)
                   - Math.min(back / Math.max(1, remainingWounds(u)), 1) * killValue(g, u) * 0.5;
         if (net > worth) worth = net;
       }
@@ -1024,14 +1364,21 @@ const AI = (() => {
       // C6 / 11.02 — roll first, then choose from what the roll actually reaches.
       const r = g.rollCharge(u);
       if (r.err) continue;
-      const reachable = r.reachable || g.reachableChargeTargets(u);
+      let reachable = r.reachable || g.reachableChargeTargets(u);
+      /* H13 — 15.02. The roll fell short of everything. Roll again if the charge was worth
+         making, there is a point to pay for it, and what it needed is no worse than an 8. */
+      if (!reachable.length && rerollOn(p) && stratOn(p) && worth > REROLL_WORTH && (g.cp[p] || 0) >= 1) {
+        const ER = (typeof Game !== 'undefined' && Game.ENGAGEMENT_RANGE) || 2;
+        const need = Math.min(...near.map(t => Math.ceil(g.gap(u, t) - ER)));
+        if (need <= 8 && !g.useStratagem('reroll', p, { unit: u })) reachable = g.reachableChargeTargets(u);
+      }
       if (!reachable.length) continue;
 
       let best = null;
       for (const t of reachable) {
         const out = look(T.melee, u, t);
         const back = damage(g, t, u, g.meleeLoadout(t, null), true);
-        const v = Math.min(out / Math.max(1, remainingWounds(t)), 1) * killValue(g, t)
+        const v = Math.min(out / Math.max(1, remainingWounds(t)), 1) * prize(g, t, p)
                 - Math.min(back / Math.max(1, remainingWounds(u)), 1) * killValue(g, u) * 0.5;
         if (!best || v > best.v) best = { v, t };
       }
@@ -1141,15 +1488,33 @@ const AI = (() => {
     const x0 = Math.min(...xs), x1 = Math.max(...xs);
     const y0 = Math.min(...ys), y1 = Math.max(...ys);
     const forward = isMeleeUnit(g, u) || reach(u) < 18;
+    // H11 -- the same search, asked a fuller question
+    const place = deployOn(p) ? ((x, y) => placeScoreSetUp(g, u, x, y, null))
+                              : ((x, y) => placeScore(g, u, x, y, forward));
+
+    /* `zone` -- and a stricter one. Game.deployUnit accepts a unit whose CENTRE is in the
+       zone, so a unit set up at the front edge stands half outside it; the rule is wholly
+       within, and 24.32 then refuses that unit its scout move (canScout asks for the whole
+       footprint). With `zone` on (or `deploy`, or `pvp`) the AI sets up wholly inside. The
+       engine's looser test is left as it is -- see docs/GLIDEPATH.md, 2027-01-01 (night). */
+    const strict = zoneOn(p);
+    const inside = (x, y) => {
+      const ox = u.x, oy = u.y; u.x = x; u.y = y;
+      try { return g.whollyInZone(u, p); } finally { u.x = ox; u.y = oy; }
+    };
 
     let best = null;
-    for (let i = 0; i < 400; i++) {
-      const x = x0 + g.rand() * (x1 - x0);
-      const y = y0 + g.rand() * (y1 - y0);
-      if (!g.inZone(x, y, p)) continue;
-      if (g.canStandAt(u, x, y)) continue;
-      const s = placeScore(g, u, x, y, forward);
-      if (!best || s > best.s) best = { s, x, y };
+    for (const whole of (strict ? [true, false] : [false])) {
+      for (let i = 0; i < 400; i++) {
+        const x = x0 + g.rand() * (x1 - x0);
+        const y = y0 + g.rand() * (y1 - y0);
+        if (!g.inZone(x, y, p)) continue;
+        if (whole && !inside(x, y)) continue;
+        if (g.canStandAt(u, x, y)) continue;
+        const s = place(x, y);
+        if (!best || s > best.s) best = { s, x, y };
+      }
+      if (best) break;                     // a unit too big to fit wholly inside falls back to the old test
     }
 
     /* 24.20 — an INFILTRATORS unit may set up anywhere more than 8" from the
@@ -1170,7 +1535,7 @@ const AI = (() => {
         if (g.inZone(x, y, p)) continue;          // in-zone is the loop above
         if (g.infiltrateLegal(u, x, y)) continue;
         if (g.canStandAt(u, x, y)) continue;
-        const s = placeScore(g, u, x, y, forward);
+        const s = place(x, y);
         if (!best || s > best.s) best = { s, x, y, infil: true };
       }
     }
@@ -1214,7 +1579,8 @@ const AI = (() => {
      2026-09-11 was measured against an opponent that spent no CP at all. */
   const CFG = { reserveShare: 0.33, missionAware: false, focusFire: false,
                 stratagems: true, standoff: false, modelCap: false,
-                ride: false, stage: false, ingress: false, pvp: false };
+                ride: false, stage: false, ingress: false, pvp: false,
+                deploy: false, cards: false, reroll: false, zone: false };
 
   /**
    * 20.01 / 24.09 — decide what to hold back, before anything is deployed.
@@ -1306,12 +1672,19 @@ const AI = (() => {
     for (const p of (sides || [0, 1])) chooseReserves(g, p);
     // ...and so is who rides in what (18.01)
     for (const p of [0, 1]) loadTransports(g, p);
+    // H11 -- scout moves are the driver's to choose, once the roll for first turn is known
+    if (!g.scoutChooser && (deployOn(0) || deployOn(1))) g.scoutChooser = u => chooseScout(g, u);
     while (!g.allDeployed() && guard++ < 3000) {
       const p = g.nextDeployer();
       // 23.01 / 18.01 — an AIRCRAFT is already in reserves, and a unit that
       // starts embarked is already placed; neither is set up on the board
-      const u = g.units.find(x => x.owner === p && !x.deployed && !x.merged &&
-                                  !x.inReserve && !x.embarkedIn);
+      const waiting = x => x.owner === p && !x.deployed && !x.merged && !x.inReserve && !x.embarkedIn;
+      let u = g.units.find(waiting);
+      /* H11 -- cheapest first, so that what the game turns on is set up last, with the most
+         of the enemy on the table to be read. */
+      if (u && deployOn(p)) {
+        for (const x of g.units) if (waiting(x) && worthOf(g, x) < worthOf(g, u)) u = x;
+      }
       if (!u) break;
       if (!deployOne(g, u)) {
         // give up on this one so the battle can still start
@@ -1593,7 +1966,9 @@ const AI = (() => {
            CFG, candidates,
            damage, weaponDamage, threat, killValue, objWeight, posScore,
            buildTables, remainingWounds, avgDice, woundOn, reach, isMeleeUnit,
-           avgCapped, reachOdds, zoneGap, takeIngress, fights };
+           avgCapped, reachOdds, zoneGap, takeIngress, fights,
+           placeScoreSetUp, exposure, chooseScout, cardVP, cardSteps, cardObjective, cardKill, cardAction, CARD_POS,
+           worthOf, gunShare, takeCharge };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = AI;

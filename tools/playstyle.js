@@ -125,6 +125,22 @@ for (let i = 0; i < GAMES; i++) {
     }
   }
   S[tag(g.activePlayer)].wentFirst = true;
+  // how the armies stand when the battle starts: after set-up and scout moves, before anything has moved
+  for (const p of [0, 1]) {
+    GAME = g;
+    const mine = live(g, p), foes = live(g, 1 - p);
+    let open = 0, reached = 0, hammerOpen = 0, hammers = 0;
+    const byWorth = mine.slice().sort((a, b) => AI.worthOf(g, b) - AI.worthOf(g, a));
+    const top = new Set(byWorth.slice(0, Math.max(1, Math.round(mine.length / 3))));
+    for (const u of mine) {
+      const seen = foes.some(e => reach(e) > 12 && g.gap(e, u) <= reach(e) && g.hasLos(e, u));
+      if (seen) open++;
+      if (foes.some(e => isMelee(e) && g.gap(e, u) <= (e.def.m || 6) + LIKELY_CHARGE)) reached++;
+      if (top.has(u)) { hammers++; if (seen) hammerOpen++; }
+    }
+    const gaps = mine.map(u => Math.min(...foes.map(e => g.gap(u, e)).concat([99]))).sort((a, b) => a - b);
+    S[tag(p)].setUp = { onTable: mine.length, open, reached, hammers, hammerOpen, nearest: gaps[0], median: gaps[gaps.length >> 1] };
+  }
 
   const turnEnd = (r, p) => {
     GAME = g;
@@ -186,6 +202,11 @@ row('  round they arrive (mean)',                t => f(mean(games.flatMap(gm =>
 row('  arrivals by Rapid Ingress, a game',       t => f(mean(per(t, s => s.ingress))), `${REF.rapidIngress.w} | ${REF.rapidIngress.c}`);
 row('embarked at the start',                     t => f(mean(per(t, s => s.embarked))), `${REF.embarkedAtStart.w} | ${REF.embarkedAtStart.c}`);
 row('  still embarked after own turn 1',         t => f(mean(per(t, s => s.turnEnd[0] ? s.turnEnd[0].embarked : null))), `${REF.embarkedAfterT1.w} | ${REF.embarkedAfterT1.c}`);
+const su = (s, k) => s.setUp && s.setUp.onTable ? s.setUp[k] / s.setUp.onTable : null;
+row('at set-up: in the open to an enemy gun',    t => pct(mean(per(t, s => su(s, 'open')))), '');
+row('  the most valuable third, in the open',    t => pct(mean(per(t, s => s.setUp && s.setUp.hammers ? s.setUp.hammerOpen / s.setUp.hammers : null))), 'hidden | hidden');
+row('  inside a likely charge (Move + 7")',      t => pct(mean(per(t, s => su(s, 'reached')))), '');
+row('  nearest enemy, closest and median unit',  t => f(mean(per(t, s => s.setUp ? s.setUp.nearest : null))) + '" ' + f(mean(per(t, s => s.setUp ? s.setUp.median : null))) + '"', '');
 row('first charge, battle round (mean)',         t => f(mean(per(t, s => s.firstCharge))), `${REF.firstCharge.w} | ${REF.firstCharge.c}`);
 row('games with a charge in round 1',            t => pct(mean(per(t, s => s.chargedByRound[0] > 0 ? 1 : 0))), 'no | yes');
 row('units that charged in round 1',             t => f(mean(per(t, s => s.chargedByRound[0]))), `${REF.chargedRound1.w} | ${REF.chargedRound1.c}`);
@@ -200,6 +221,7 @@ row('units left at the end',                     t => f(mean(per(t, s => s.units
 row('VP at end of rounds 1-5',                   t => [0, 1, 2, 3, 4].map(r => f(mean(per(t, s => s.vpByRound[r])), 0)).join(' '),
     `${REF.vpByRound.w.join(' ')} | ${REF.vpByRound.c.join(' ')}`);
 row('  of which primary, final',                 t => f(mean(per(t, s => s.primary)), 0), `${REF.primary.w} | ${REF.primary.c}`);
+row('  of which secondary cards, final',         t => f(mean(per(t, s => s.vp - s.primary)), 0), `${57 - REF.primary.w} | ${58 - REF.primary.c}`);
 row('stratagems used, a game',                   t => f(mean(per(t, s => s.stratN))), `~${REF.stratagems.w} | ~${REF.stratagems.c}`);
 row('CP unspent at the end',                     t => f(mean(per(t, s => s.cpLeft))), '');
 const margin = games.map(gm => Math.abs(gm.A.vp - gm.B.vp));

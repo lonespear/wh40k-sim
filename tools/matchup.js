@@ -69,7 +69,9 @@ function play(aKey, bKey) {
     /* --heur NAME --for a|b|both: switch one of AI.CFG's per-seat heuristics on for the seat
        that army is sitting in this game, so a policy change can be tried on one army only and
        compared, game for game on the same seeds, with a run that did not have it. */
-    if (A.heur) AI.CFG[A.heur] = [0, 1].map(s => A.for === 'both' || (A.for === 'a') === (s === seatA));
+    // --heur takes one switch or several, comma-separated: --heur ride,stage,ingress --for both
+    for (const h of String(A.heur || '').split(',').filter(Boolean))
+      AI.CFG[h] = [0, 1].map(s => A.for === 'both' || (A.for === 'a') === (s === seatA));
     try {
       const g = new Game({
         size: 2000, rounds: A.rounds, seed: (A.seed + pair * 7919) >>> 0,
