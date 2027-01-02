@@ -6,6 +6,7 @@
  *   node tools/matchup.js --file data/chop/armies.json --a chop --games 40        chop against every other army in the file
  *   node tools/matchup.js --a chop --games 40 --strip approx                      without the simplified army rules
  *   node tools/matchup.js --a chop --games 40 --sight models                      sight between models, not unit centres (06.01, 13.10)
+ *   node tools/matchup.js --a chop --games 40 --rules written                     each army's own army rule, played as written
  *
  * The armies file holds engine-format datasheets ("defs") and armies that name them, so this
  * tool needs neither the compendium nor the cached tournament corpus. It is the path for a list
@@ -32,6 +33,8 @@ if (A.sight) {
   if (A.sight !== 'models' && A.sight !== 'centre') { console.error('--sight takes models or centre'); process.exit(1); }
   Game.SIGHT = A.sight;
 }
+// --rules written: play each army's own army rule (js/armyrules.js). Off, a game is the game it always was.
+if (A.rules && A.rules !== 'off') Game.ARMY_RULES = true;
 const pack = JSON.parse(fs.readFileSync(path.join(ROOT, A.file), 'utf8'));
 /* Controls. --strip approx removes every effect that is applied under a stated simplification
    (an army rule played as always on); --strip fx removes every read or encoded effect, which

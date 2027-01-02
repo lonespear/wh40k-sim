@@ -26,7 +26,7 @@
  */
 const path = require('path'), fs = require('fs');
 const ROOT = path.resolve(__dirname, '..');
-const ARG = { a: 'chop', b: null, games: 20, seed: 11, strip: '', heur: '', sight: '', json: '', file: 'data/chop/armies.json' };
+const ARG = { a: 'chop', b: null, games: 20, seed: 11, strip: '', heur: '', sight: '', rules: '', json: '', file: 'data/chop/armies.json' };
 for (let i = 2; i < process.argv.length; i++) { const k = process.argv[i].replace(/^--/, ''); ARG[k] = process.argv[++i]; }
 if (!ARG.b) { console.error('usage: node tools/playstyle.js --a <army> --b <army> [--games 20] [--seed 11] [--sight models] [--strip approx|fx] [--heur name=a|b|both,...] [--json out.json]'); process.exit(1); }
 const GAMES = +ARG.games, SEED = +ARG.seed;
@@ -34,6 +34,7 @@ const CTX = require('./engine_ctx.js');
 const E = CTX.engine(['Game', 'FACTIONS', 'MISSIONS', 'DEPLOYMENTS', 'TERRAIN_LAYOUTS', 'AI', 'PRIMARY', 'SECONDARY'], ['data.js', 'engine.js', 'ai.js']);
 const { Game, FACTIONS, MISSIONS, DEPLOYMENTS, TERRAIN_LAYOUTS, AI } = E;
 if (ARG.sight === 'models' || ARG.sight === 'centre') Game.SIGHT = ARG.sight;
+if (ARG.rules && ARG.rules !== 'off') Game.ARMY_RULES = true;       // --rules written
 if (!fs.existsSync(path.join(ROOT, ARG.file))) { console.error('no ' + ARG.file + ' -- this tool plays the armies in that file'); process.exit(1); }
 const pack = JSON.parse(fs.readFileSync(path.join(ROOT, ARG.file), 'utf8'));
 for (const k of [ARG.a, ARG.b]) if (!pack.armies[k]) { console.error('no army "' + k + '" in ' + ARG.file + '; it has: ' + Object.keys(pack.armies).join(', ')); process.exit(1); }

@@ -2431,3 +2431,181 @@ was distance. A player's answer is a cheap unit in the way.
    numbers re-run on it.
 3. **Screens**: a unit that stands where an enemy's charge would have to go.
 4. Then the learned policy, as before.
+
+
+## Addendum, 2027-01-01 (late night) — the army rules, played
+
+Every entry above ends a table with "no army has its army rule". One was approximated in the army
+file as always on (Blessings of Khorne: Sustained Hits and Lethal Hits, every round); the other
+four were recorded as "left out: needs a decision each turn", and so were six detachment rules.
+A rule that needs a decision each turn is most of what playing an army is. This entry puts them in.
+
+### 1. Where the rules came from, and what wants checking
+
+The faction packs in `data/pdf/` supplement each codex: detachments, datasheets and amendments.
+They do not print the army rules. The compendium carries each faction ability's name with no
+text. So the mechanics were read from the published rules for the edition, online, and coded from
+that reading; no rule text is in the tree.
+
+- **The dice four of the six Blessings cost** are not in any text source that could be fetched
+  (the rules page shows them as pictures). They are taken from reviews of the codex that
+  introduced them, which agree with each other and with the one worked example the rules give,
+  and the faction pack's single amendment (what Unbridled Bloodlust does) is applied. **This is
+  the one set of numbers here that is second-hand. Check it against the codex**: a double of any
+  value, 2+, 3+, then a double 4+ or any triple, a double 5+ or a triple 2+, a double 6 or a
+  triple 3+, in the order the gifts are printed.
+- **Space Marines.** The faction pack in `data/pdf/` (August) still tags datasheets with the old
+  army rule. The December data the archetype lists were built from has Combat Doctrines on every
+  datasheet, and the lists are December lists, so Combat Doctrines is what is played.
+- **The war cry** says "the Command phase" and not "your": it is offered at the start of either
+  player's, and it lasts to the end of the turn after.
+
+### 2. `js/armyrules.js`
+
+The same shape as `js/actions.js`: explicit, one small function per rule, no interpreter.
+
+A game plays army rules only when it is created with `armyRules: true` (`--rules written` on
+`matchup.js`, `playstyle.js` and `duel.js`; the **Army rules** box on Battle Setup). Then
+`g.rules` holds the state, it is saved and loaded with the game and named on the tape, and the
+engine calls in at the moments the rules name: before the roll-off, at the start of each battle
+round, at the start of each Command phase and Fight phase, when a unit is selected to shoot or
+fight, at each advance and charge roll, at each save, at each kill, at the end of each turn and
+round. Without it `g.rules` is null, every one of those calls is behind `if (this.rules)`, no
+extra die is rolled, and `tools/matchup.js --a chop --b knights_freeblade --games 6 --seed 3`
+prints the same bytes as before the branch.
+
+Who has a rule is read off the datasheets, which is how the rules say it: a unit has the army
+rule if it lists that faction ability.
+
+The dice effects (a granted weapon ability, a re-roll, a modifier) go through the effect system
+that was already there. `ARMY_RULES.fx(def)` gives each datasheet its rule's effects, and each
+waits on a `state` that only a game with army rules can have. Two consequences. The AI's damage
+estimate sees a gift or a stance the moment it is switched on, with no second copy of what it
+does. And the army file's "always on" stand-ins for Blessings of Khorne and Vessels of Wrath are
+switched off in a game that plays the real rules, so the same army file serves both.
+
+| Army | Played | Not played |
+|---|---|---|
+| World Eaters | the roll of eight dice each battle round and the up to two gifts they buy; an extra die for each kill by a unit with an icon; the dice a model on the table lets you roll again; all six gifts, including models slain in melee fighting on a 4+; the Vessels of Wrath choice each time a champion fights | Angron returning on a triple 6 |
+| Orks | advance re-rolls; riled up (5+ invulnerable save, every gun an Assault weapon, a charge after an advance); the war cry; the two leaders in the list who rile units; Blitz Brigade; the Flyboyz hit bonus | riling by a leader arriving from reserves; aircraft outside the reserves limit |
+| Adeptus Custodes | units readied each Command phase; Calistus (its Move in Solar Watch), Salvus, Dacatarai, Kaptaris, Rendax; the ward against mortal wounds; Solar Watch's charge after a fall back | Conservai; moving through models; Lions of the Emperor |
+| Imperial Knights | the oath: three deeds, three qualities, honour and its command points; Freeblade Company | Super-heavy Walker; Bondsman abilities |
+| Space Marines | the three doctrines, once each; Medusa's Wrath; Phobos units shooting without losing Hidden | a doctrine for one vehicle from an enhancement; the Phobos D6" move |
+
+`node tools/fx_report.js` prints the same, rule by rule, with a new status, `played`.
+
+Readings taken where the engine cannot do what the table does: which model of a unit died is not
+tracked, so each model that fights on under Total Carnage swings the unit's own best melee weapon;
+a re-roll that may be spent on a hit or a wound or a damage roll is kept for a wound unless the
+weapon has two attacks or fewer or does 3 or more damage; a wagon re-rolls a charge only when the
+roll reached nothing, and 15.02 then refuses to roll it a third time.
+
+### 3. Who chooses
+
+Each choice is put to a chooser as a question. `js/ai.js` installs itself as the chooser, and it
+answers the way the rest of that file works: by asking the engine what the dice would do with the
+choice made and without it.
+
+- **Blessings.** Every pair the dice can pay for is tried: the gifts are switched on, the
+  expected melee of each unit likely to fight this round is re-read, and the pair worth most is
+  taken. So it takes Warp Blades against a tank and not the gift that only works on infantry,
+  without a line that says so. Dice are rolled again only when the roll does not already buy the
+  best pair there is, and then the loose ones, lowest first.
+- **The war cry** is spent in the turn it turns the most advances into charges; by the third
+  round on less, by the fourth on anything. The player going second may shout in the first
+  player's Command phase, which puts the save in their turn and the charge in its own.
+- **Stances.** At the start of the Fight phase each is priced: damage gained, or damage not
+  taken. Rendax is kept for the moment the unit is selected to fight. Calistus is taken in the
+  Movement phase when its 2" turns a hope of a charge into a likelihood.
+- **The oath.** Martial valour; the deed is a character a Knight's guns can remove, else the
+  table.
+- **Doctrines.** Tactical when gun units are stuck in melee, Assault when it buys charges,
+  Devastator when two or more gun units are an advance short of a target.
+
+The AI's movement now weighs an advance as the longer move it is when a rule makes it free, and
+falls a gun unit back when a rule lets it shoot afterwards.
+
+One thing had to change for any of this to work. `weaponDamage`, the AI's estimate, read
+Strength, AP and granted abilities and **nothing else**: not a modifier to the hit or wound roll,
+not a re-roll. Two of the Custodes stances are nothing but those, so the AI priced them at zero
+and never took them. It reads them now **in a game that plays army rules only**. Reading them
+everywhere is right and moves every seeded game, so it is a change for its own entry.
+
+**Found, not fixed:** `applyDamage` does not apply Feel No Pain to mortal wounds at all. In a game
+with army rules the better of the unit's Feel No Pain and the Custodes ward is applied to them;
+without, the old behaviour stands.
+
+**A human player does not choose yet.** In the browser the AI makes these choices for both seats
+and the log says what it chose.
+
+### 4. What it did
+
+Chop against each list, 60 games, seed 11, sight between models, `--strip approx`, `pvp` on for
+both sides, the same seeds with and without `--rules written`:
+
+| Chop against | no army rules | army rules played | opponent's VP margin, paired |
+|---|---|---|---|
+| Custodes | 32-28, 53% [41, 65] | 48-12, **80% [68, 88]** | **-23.0 [-34.8, -11.1]** |
+| Imperial Knights | 30-30, 50% [38, 62] | 38-22, 63% [51, 74] | **-10.9 [-21.3, -0.5]** |
+| Orks | 22-36-2, 38% [27, 51] | 32-27-1, 54% [42, 66] | -6.2 [-14.7, +2.4] |
+| Iron Hands | 45-15, 75% [63, 84] | 40-19-1, 68% [55, 78] | +6.3 [-3.2, +15.8] |
+| World Eaters | 34-24-2, 59% [46, 70] | 28-30-2, 48% [36, 61] | +7.4 [-3.2, +17.9] |
+
+Pooled over the four that are not World Eaters: 54.2% [48, 60] without, **66.4% [60, 72]** with.
+
+**The World Eaters rule is worth more here than any of the others.** Under `--strip approx` Chop
+had no Blessings at all; now it buys two gifts a round, and against a Custodes list of few
+expensive infantry the gifts are exactly what that list fears. Custodes get stances worth a
+re-roll of 1s or a -1 to be hit on one unit at a time. That is the direction the rules point, and
+whether it is the size is not known: the same pairing in the one real game on record ended 58 to
+57 for Custodes, and here the scorecard moved AWAY from it.
+
+Chop against Custodes, 20 games, beside the real game:
+
+| | no army rules | army rules | the real game |
+|---|---|---|---|
+| won | 12, 8 | 16, 4 | 0, 1 |
+| final VP | 63, 48 | 74, 35 | 57, 58 |
+| VP from secondary cards | 20, 16 | 24, 12 | 30, 25 |
+| games with a charge in round 1 | 65%, 60% | 65%, 50% | no, yes |
+| stratagems, a game | 8.3, 8.3 | 8.0, 7.5 | about 10, 11 |
+| units left | 3.0, 2.5 | 4.0, 2.0 | 5, 1 |
+| mean winning margin | 39 VP | 55 VP | 1 VP |
+
+Two readings, neither settled. The rule may simply be this strong in this pairing and the real
+game one result of many. Or the AI plays the Custodes army worse than it plays the World Eaters
+army: the Custodes list's answer to a melee army is to shoot it, fall back and charge again, and
+lift its Terminators off the table, and the last of those is not played and the first two the AI
+does badly.
+
+**Hiding at set-up, asked again.** The night entry said to re-run `deploy` once shooting was what
+it is on a table. On the corpus that cannot be done yet: of the eight lists `tools/duel.js` draws,
+one has an army rule this file plays. So it was asked of Chop against the two gun lists, army rules
+on, `pvp` both sides, `deploy` on for Chop alone, 60 games:
+
+| Chop against | `deploy` off | `deploy` on, Chop only | Chop's best third in the open at set-up |
+|---|---|---|---|
+| Iron Hands | 43-14, 75% [63, 85] | 37-23, 62% [49, 73] | 75% to 28% |
+| Imperial Knights | 34-26, 57% [44, 68] | 33-24, 58% [45, 70] | 48% to 10% |
+
+It hides what it is told to hide and it does not win more for it. `deploy` stays off. The army
+rules added re-rolls to two gun lists; they did not make standing in the open cost what it costs.
+
+### Not done
+
+- The corpus: the rule is read off faction abilities, and of the eight duel lists one names an
+  ability this file knows. Five armies have rules here; there are more than twenty.
+- No duel on this tree, for that reason, and no new A/A control.
+- The Blessings' dice costs against the codex (section 1).
+- A picker for a human player.
+- Everything in the "Not played" column.
+
+### What this says to do next
+
+1. **Play the Custodes list properly** before believing 80%: fall back and charge with Solar
+   Watch, Terminators back into reserves, and the AI shooting a melee army on the way in.
+2. **The AI's estimate reading hit modifiers and re-rolls everywhere**, with the ledger's seeded
+   numbers re-run on it. It is wrong without them in every game, not only these.
+3. **Feel No Pain against mortal wounds**, the same way.
+4. The other armies' rules, starting with the ones the corpus draws.
+5. Then set-up in the engine, screens, and the learned policy, as before.

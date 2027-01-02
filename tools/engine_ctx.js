@@ -51,6 +51,9 @@ function missionGlobals() {
     out.MISSION_ACTIONS = require(path.join(ROOT, 'js', 'actions.js'));
   } catch (e) { /* engine.js guards for its absence */ }
   try {
+    out.ARMY_RULES = require(path.join(ROOT, 'js', 'armyrules.js'));
+  } catch (e) { /* ditto: a game then plays no army rules */ }
+  try {
     const PRIMARY = require(path.join(ROOT, 'js', 'primaries.js'));
     const doc = json('data/missions/primaries.json');
     if (doc) PRIMARY.loadSync(doc);

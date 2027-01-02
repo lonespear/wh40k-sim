@@ -2008,6 +2008,7 @@ $('#btn-start-battle').onclick = async () => {
     size: APP.setup.size, rounds: APP.setup.rounds, seed: recSeed,
     missionId: APP.setup.missionId, deployId: APP.setup.deployId, layoutId: APP.setup.layoutId,
     sight: ($('#tog-sight') && $('#tog-sight').checked) ? 'models' : 'centre',     // 06.01, chosen on this screen
+    armyRules: !!($('#tog-rules') && $('#tog-rules').checked),                     // each army's own rule (js/armyrules.js)
     armies: [a0, a1],
     primary: (primary[0] && primary[1]) ? primary : [null, null],
     secondaryMode: [a0.secondaryMode || 'tactical', a1.secondaryMode || 'tactical'],
@@ -3442,6 +3443,11 @@ function aiAuto(on) {
   if (sight) {
     sight.checked = !!LS.get('wh40k.sightModels', false);
     sight.onchange = e => LS.set('wh40k.sightModels', !!e.target.checked);
+  }
+  const rules = $('#tog-rules');
+  if (rules) {
+    rules.checked = !!LS.get('wh40k.armyRules', false);
+    rules.onchange = e => LS.set('wh40k.armyRules', !!e.target.checked);
   }
 }
 $('#btn-ai-phase').onclick = () => { aiAuto(false); aiPhase(); };

@@ -193,6 +193,14 @@ pinned properly, in `strat_body.js`, and was checked to fail against the pre-fix
                                 #   cards moves when a unit does; a charge that fell short is
                                 #   re-rolled for 1 CP and one that was made never is. The
                                 #   card tests skip, and say so, without the transcribed cards
+    node tests/rulesrun.js      # the army rules (js/armyrules.js): which dice buy which of the
+                                #   six World Eaters gifts, the roll each battle round and what
+                                #   each gift does; Ork advance re-rolls, riled up, the war cry,
+                                #   leaders who rile; Custodes readied units and five stances;
+                                #   the Knights' oath, deeds, qualities and honour; the three
+                                #   Space Marine doctrines and a detachment's single re-roll;
+                                #   the AI's choices are legal; a game that was not asked for
+                                #   army rules plays none; one that was saves, loads and replays
     node tests/steprun.js       # a battle stepped one AI phase at a time (the game screen's
                                 #   "AI phase" button) ends on the same score, board and
                                 #   dice as one run in a single call; an AI phase undoes

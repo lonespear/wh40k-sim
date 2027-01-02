@@ -83,6 +83,8 @@ const AI = (() => {
      I deal and what I take -- by whichever seat is choosing, so a per-seat switch on it has to
      follow the chooser, not the attacker. Set wherever a seat starts deciding. */
   let DECIDER = 0;
+  /** Is this game playing the army rules (js/armyrules.js)? Nothing below asks that file anything unless it is. */
+  const RULES_ON = g => !!(g && g.rules && typeof ARMY_RULES !== 'undefined');
   function capOn() {
     const m = CFG.modelCap;
     return Array.isArray(m) ? !!m[DECIDER] : !!m;
@@ -125,9 +127,16 @@ const AI = (() => {
 
     // hits
     let hits, crits;
+    /* What the engine's effect system adds to the dice themselves -- a modifier to the hit or
+       wound roll, a re-roll -- rides on the weapon as `_fx`. This estimate never read it: it saw
+       Strength, AP and granted abilities and nothing else. It reads it in a game that plays the
+       army rules, where two stances are nothing BUT such effects; doing so everywhere moves every
+       seeded game and is a change for its own entry. */
+    const fxd = (RULES_ON(g) && w._fx) ? w._fx : null;
     if (has(w, 'Torrent')) { hits = attacks; crits = 0; }
     else {
-      const p = pRoll(w.sk);
+      let p = pRoll(Math.max(2, Math.min(6, w.sk - (fxd ? Math.max(-1, Math.min(1, fxd.hit || 0)) : 0))));
+      if (fxd && fxd.rrHit) p += (fxd.rrHit === 'all' ? (1 - p) : 1 / 6) * p;
       crits = attacks * CRIT;
       hits = attacks * p;
       const sus = kwNum(w, 'Sustained Hits');
@@ -138,8 +147,10 @@ const AI = (() => {
     const T = (tgt.def && tgt.def.t) || 4;
     let need = woundOn(S, T);
     if (has(w, 'Lance') && att.charged) need -= 1;
+    if (fxd && fxd.wound) need = Math.max(2, Math.min(6, need - Math.max(-1, Math.min(1, fxd.wound))));
     let pW = pRoll(need);
     if (has(w, 'Twin-linked')) pW = pW + (1 - pW) * pW;      // one reroll
+    else if (fxd && fxd.rrWound) pW += (fxd.rrWound === 'all' ? (1 - pW) : 1 / 6) * pW;
 
     // Anti-X raises the critical-wound threshold against a matching keyword
     const anti = (w.kw || []).map(k => /^Anti-(.+?)\s+(\d)\+?$/i.exec(k)).find(Boolean);
@@ -159,7 +170,8 @@ const AI = (() => {
     // saves — read off the group that will actually be allocated to
     const grp = (g.currentGroup && g.currentGroup(tgt)) || null;
     const sv = grp ? grp.sv : (tgt.def.sv || 4);
-    const inv = grp ? (grp.inv || 0) : (tgt.def.inv || 0);
+    let inv = grp ? (grp.inv || 0) : (tgt.def.inv || 0);
+    if (RULES_ON(g) && tgt.owner != null) inv = ARMY_RULES.inv(g, tgt, inv);
     let saveNeed = Math.min(7, Math.max(2, sv + (w.ap || 0)));
     if (inv && inv < saveNeed) saveNeed = inv;
     const pFail = saveNeed > 6 ? 1 : 1 - pRoll(saveNeed);
@@ -1117,8 +1129,9 @@ const AI = (() => {
        Without this every full-length candidate from a deck is refused by
        tryMove and the unit silently stands still. */
     const drop = u.skies ? 0 : (u.z || 0);
+    const move = u.def.m + (RULES_ON(g) ? ARMY_RULES.moveBonus(g, u) : 0);
     const allow = Math.max(0,
-      (mode === 'advance' ? u.def.m + (u.advanceRoll || 3.5) : u.def.m) - drop);
+      (mode === 'advance' ? move + (u.advanceRoll || 3.5) : move) - drop);
     const RINGS = [1, 0.72, 0.45, 0.22];
     for (let i = 0; i < 12; i++) {
       const a = (i / 12) * Math.PI * 2;
@@ -1180,8 +1193,259 @@ const AI = (() => {
     if (want !== u.formation || turned > 0.35) g.setFormation(u, want, facing);
   }
 
+  /* ==================================================================
+     THE ARMY RULES' DECISIONS
+     ------------------------------------------------------------------
+     js/armyrules.js plays each army's own rule and puts every choice in
+     it to a chooser. This is that chooser. Nothing here is a switch: a
+     game created with `armyRules` has the rules, the rules have choices,
+     and somebody has to make them; a game without asks nothing.
+
+     Every answer is worked out the way the rest of this file works things
+     out -- by asking the engine what the dice would do with the choice
+     made and without it -- and never by a table of "this gift is good".
+     The engine's own effect system reads the state these choices set, so
+     `damage()` with a gift switched on IS the gift's value.
+
+       World Eaters   which dice to roll again, and which two gifts to buy
+       Orks           when to shout, and whom a leader riles
+       Custodes       which stance a readied unit spends itself on, and when
+       Knights        which deed to swear and which quality to fight with
+       Space Marines  which doctrine, in which turn
+     ================================================================== */
+  /** Who is likely to be in a fight this round: each of p's fighting units and the enemy it is best placed to reach. */
+  function fightProspects(g, p) {
+    const out = [], foes = g.live(1 - p);
+    for (const u of g.units) {
+      if (u.owner !== p || u.dead || u.merged || !fights(g, u)) continue;
+      const carrier = u.embarkedIn && !u.embarkedIn.dead ? u.embarkedIn : null;
+      if (!u.deployed && !carrier) continue;
+      const from = carrier || u, lift = carrier ? DISEMBARK : 0;
+      let best = null;
+      for (const e of foes) {
+        const gp = Math.max(0, g.gap(from, e) - lift), engaged = !carrier && gp <= ((typeof Game !== 'undefined' && Game.ENGAGEMENT_RANGE) || 2);
+        const pf = engaged ? 1 : reachOdds(gp, u.def.m || 6);
+        if (pf <= 0) continue;
+        const v = pf * killValue(g, e);
+        if (!best || v > best.v) best = { v, u, e, gp, pf, engaged };
+      }
+      if (best) out.push(best);
+    }
+    return out;
+  }
+  const killFrac = (g, a, b, melee) => Math.min(safeDamage(g, a, b, melee ? g.meleeLoadout(a, null, b) : (a.def.weapons || []).filter(w => w.type === 'R'), melee) / Math.max(1, remainingWounds(b)), 1);
+  /* How likely an attack is to finish what it is pointed at, from the damage it expects to do.
+     Not capped at "expects to kill it": dice vary, and damage past the expected kill is what
+     makes the kill sure. That is the whole value of a gift to a unit already strong enough. */
+  const killOdds = (g, a, b, melee) => 1 - Math.exp(-1.2 * safeDamage(g, a, b, melee ? g.meleeLoadout(a, null, b) : (a.def.weapons || []).filter(w => w.type === 'R'), melee) / Math.max(1, remainingWounds(b)));
+
+  /* ---- World Eaters ---- */
+  /** What a set of gifts is worth this round, on the table as it stands. */
+  function blessingWorth(g, p, ids, pros) {
+    const B = g.rules.p[p].blessings, keep = B.active;
+    let v = 0;
+    B.active = ids;
+    try {
+      for (const x of pros) {
+        const pf = (ids.includes('bloodlust') && !x.engaged) ? reachOdds(Math.max(0, x.gp - 1), x.u.def.m || 6) : x.pf;
+        v += pf * killOdds(g, x.u, x.e, true) * killValue(g, x.e);
+      }
+      if (ids.includes('carnage')) {
+        /* The slain swing back on a 4+, but only where the enemy strikes before the unit
+           has fought, and an enemy can only be in so many places: the three worst cases. */
+        const each = [];
+        for (const u of g.live(p)) {
+          if (!ARMY_RULES.has(u, 'blessings')) continue;
+          let worst = 0;
+          for (const e of g.live(1 - p)) {
+            if (!fights(g, e)) continue;
+            const gp = g.gap(u, e), pe = gp <= 2 ? 1 : reachOdds(gp, e.def.m || 6);
+            if (pe <= 0) continue;
+            worst = Math.max(worst, pe * killFrac(g, e, u, true) * 0.5 * 0.5 * killFrac(g, u, e, true) * killValue(g, e));
+          }
+          if (worst) each.push(worst);
+        }
+        v += each.sort((a, b) => b - a).slice(0, 3).reduce((t, x) => t + x, 0);
+      }
+      if (ids.includes('invigoration')) v += 0.15 * pros.filter(x => x.pf > 0.3).length;   // reach after the fight: an objective, a second unit
+    } finally { B.active = keep; }
+    return v + ids.length * 0.01;                 // and never leave a pair unspent for nothing
+  }
+  function blessPick(g, p, q) {
+    const pros = fightProspects(g, p);
+    let best = null;
+    for (const opt of q.options) {
+      const v = blessingWorth(g, p, opt, pros);
+      if (!best || v > best.v + 1e-9) best = { v, opt };
+    }
+    return best ? best.opt : [];
+  }
+  /** The dice a set of gifts would be paid with: the lowest that will do, a double before a triple. */
+  function blessPayment(dice, ids) {
+    const used = new Set();
+    const order = ids.map(id => ARMY_RULES.BLESSINGS.find(b => b.id === id)).sort((a, b) => b.need[0][1] - a.need[0][1]);   // dearest first
+    for (const b of order) {
+      let paid = false;
+      for (const [k, min] of b.need) {
+        for (let v = min; v <= 6 && !paid; v++) {
+          const idx = dice.map((d, i) => (d === v && !used.has(i)) ? i : -1).filter(i => i >= 0);
+          if (idx.length >= k) { idx.slice(0, k).forEach(i => used.add(i)); paid = true; }
+        }
+        if (paid) break;
+      }
+    }
+    return used;
+  }
+  /** Which dice to roll again: none if the roll already buys the best pair there is; otherwise the loose ones, lowest first. */
+  function blessReroll(g, p, q) {
+    const pros = fightProspects(g, p), ids = ARMY_RULES.BLESSINGS.map(b => b.id);
+    let ideal = 0;
+    for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) ideal = Math.max(ideal, blessingWorth(g, p, [ids[i], ids[j]], pros));
+    let best = { v: -1, opt: [] };
+    for (const opt of ARMY_RULES.blessingOptions(q.dice)) {
+      const v = blessingWorth(g, p, opt, pros);
+      if (v > best.v) best = { v, opt };
+    }
+    if (best.v >= ideal * 0.97) return [];
+    const kept = blessPayment(q.dice, best.opt);
+    // a loose pair or a loose high die is half a gift already: roll the singletons, the lowest first
+    const count = [0, 0, 0, 0, 0, 0, 0];
+    q.dice.forEach((d, i) => { if (!kept.has(i)) count[d]++; });
+    return q.dice.map((d, i) => ({ d, i })).filter(x => !kept.has(x.i) && count[x.d] === 1)
+      .sort((a, b) => a.d - b.d).slice(0, q.max).map(x => x.i);
+  }
+  function wrathChoice(g, p, q) {
+    const u = q.unit, t = q.target, keep = u.wrath;
+    const score = id => { u.wrath = { id, turn: g.turnNo || 0, phase: g.phase }; return safeDamage(g, u, t, g.meleeLoadout(u, null, t), true); };
+    try { return score('cleave') > score('ap') ? 'cleave' : 'ap'; } finally { u.wrath = keep; }
+  }
+
+  /* ---- Orks ---- */
+  /** How much an advance-and-charge would add to a unit's chance of a charge this turn, 0 to 1. */
+  function advanceGain(g, u) {
+    if (g.isEngaged(u) || !fights(g, u)) return 0;
+    let best = 0;
+    const m = u.def.m || 6;
+    for (const e of g.live(1 - u.owner)) {
+      const gp = g.gap(u, e);
+      best = Math.max(best, reachOdds(Math.max(0, gp - 3.5), m) - reachOdds(gp, m));
+    }
+    return best;
+  }
+  /* The shout is spent once. It is worth most in the turn it turns the most advances into
+     charges; by the third round it is worth spending on less, and by the fourth on anything. */
+  function warCryNow(g, p, q) {
+    const mine = g.live(p).filter(u => ARMY_RULES.has(u, 'waaagh'));
+    const gain = mine.reduce((s, u) => s + advanceGain(g, u), 0);
+    const moveNext = q.own || g.firstPlayer !== p;          // is the turn it helps ours, this round?
+    if (!moveNext) return false;
+    if (gain >= 1) return true;
+    if (!q.own) return false;                               // in their Command phase, only for the full wave
+    return (g.round >= 3 && gain >= 0.3) || g.round >= 4;
+  }
+  /** Leaders who can rile a few units: on the units that gain a charge by it. */
+  function rilePhase(g, p) {
+    for (const r of ARMY_RULES.rilers(g, p)) {
+      const ok = u => ARMY_RULES.has(u, 'waaagh') && !ARMY_RULES.riled(g, u) &&
+        (r.kind === 'many' || ((u.def.kw || []).includes(r.kw) && (u === r.unit || g.gap(r.unit, u) <= r.range)));
+      const cand = g.live(p).filter(ok).map(u => ({ u, gain: advanceGain(g, u) })).filter(x => x.gain > 0.15).sort((a, b) => b.gain - a.gain);
+      if (!cand.length) continue;
+      if (r.kind === 'many' && g.round < 4 && cand.length < Math.min(2, r.max)) continue;   // once a battle: wait for two
+      ARMY_RULES.rile(g, r, cand.slice(0, r.max).map(x => x.u));
+    }
+  }
+
+  /* ---- Adeptus Custodes ---- */
+  /** What a stance is worth to a unit in the fight it is in: damage gained, or damage not taken. */
+  function stanceWorth(g, u, id) {
+    const keep = u.katah, foes = g.engagedWith(u);
+    const out = () => foes.reduce((m, e) => Math.max(m, killOdds(g, u, e, true) * killValue(g, e)), 0);
+    const inc = () => foes.reduce((s, e) => s + (e.fought ? 0 : killOdds(g, e, u, true)), 0) * killValue(g, u) * 0.5;
+    try {
+      u.katah = null;
+      const o0 = out(), i0 = inc();
+      u.katah = { id, turn: g.turnNo || 0 };
+      return id === 'kaptaris' ? Math.max(0, i0 - inc()) : Math.max(0, out() - o0);
+    } finally { u.katah = keep; }
+  }
+  function katahChoice(g, p, q) {
+    const u = q.unit;
+    if (q.kind === 'fight-start') {
+      const d = stanceWorth(g, u, 'dacatarai'), k = stanceWorth(g, u, 'kaptaris'), r = stanceWorth(g, u, 'rendax');
+      if (r > Math.max(d, k)) return null;                  // keep it for when the unit is selected to fight
+      if (Math.max(d, k) <= 0.01) return null;
+      return d >= k ? 'dacatarai' : 'kaptaris';
+    }
+    if (q.kind === 'fight-select') return stanceWorth(g, u, 'rendax') > 0.01 ? 'rendax' : null;
+    if (q.kind === 'shoot') {
+      // worth a stance only when something is being ignored, and the unit is not about to need one in melee
+      if (!q.cover) return null;
+      const close = g.live(1 - p).some(e => g.gap(u, e) <= 14);
+      return (fights(g, u) && close) ? null : 'salvus';
+    }
+    return null;
+  }
+  /** Calistus, in a detachment that gives it 2" of Move: when those 2" are what turns a hope of a charge into a likelihood. */
+  function calistusNow(g, u) {
+    if (!RULES_ON(g) || !u.readied || !ARMY_RULES.has(u, 'katah') || !fights(g, u) || g.isEngaged(u)) return;
+    if (!g.rules.p[u.owner].det.includes('solar watch')) return;
+    let best = 0, with2 = 0;
+    const m = g.moveAllowance(u);
+    for (const e of g.live(1 - u.owner)) {
+      const gp = g.gap(u, e), v = killValue(g, e), o = reachOdds(gp, m) * v;
+      if (o >= best) { best = o; with2 = Math.max(with2, reachOdds(gp, m + 2) * v); }
+      else with2 = Math.max(with2, reachOdds(gp, m + 2) * v);
+    }
+    const top = Math.max(1, ...g.live(1 - u.owner).map(e => killValue(g, e)));
+    if (best / top < 0.6 && (with2 - best) / top >= 0.2) ARMY_RULES.useKatah(g, u, 'calistus');
+  }
+
+  /* ---- Imperial Knights ---- */
+  function oathChoice(g, p, q) {
+    if (q.kind === 'quality') return 'valour';              // one hit and one wound again, every time a Knight attacks
+    const chars = g.units.filter(u => u.owner !== p && !u.dead && !u.merged && (u.def.kw || []).includes('CHARACTER'));
+    const frail = chars.map(u => ({ u, w: (u.def.w || 1) * (u.def.models || 1) })).sort((a, b) => a.w - b.w);
+    if (q.kind === 'tyrant') return frail.length ? frail[0].u : undefined;
+    // a character that a Knight's guns can simply remove is the surest deed; failing that, the table
+    return (frail.length && frail[0].w <= 9) ? 'tyrant' : 'realm';
+  }
+
+  /* ---- Space Marines ---- */
+  function doctrineChoice(g, p, q) {
+    const mine = g.live(p).filter(u => ARMY_RULES.has(u, 'doctrines'));
+    const can = id => q.options.includes(id);
+    const stuck = mine.filter(u => g.isEngaged(u) && !fights(g, u) && reach(u) > 12);
+    if (can('tactical') && (stuck.length >= 2 || (stuck.length === 1 && g.round >= 3))) return 'tactical';
+    const charge = mine.reduce((s, u) => s + advanceGain(g, u), 0);
+    if (can('assault') && charge >= 0.8) return 'assault';
+    const short = mine.filter(u => !g.isEngaged(u) && !fights(g, u) && reach(u) > 0 && (() => {
+      const near = Math.min(...g.live(1 - p).map(e => g.gap(u, e)).concat([99]));
+      return near > reach(u) + (u.def.m || 6) && near <= reach(u) + (u.def.m || 6) + 3.5;
+    })());
+    if (can('devastator') && short.length >= 2) return 'devastator';
+    return null;
+  }
+
+  function ruleChoice(g, p, q) {
+    if (!RULES_ON(g)) return undefined;
+    const was = DECIDER;
+    DECIDER = p;
+    try {
+      if (q.rule === 'blessings') return q.kind === 'reroll' ? blessReroll(g, p, q) : blessPick(g, p, q);
+      if (q.rule === 'waaagh') return warCryNow(g, p, q);
+      if (q.rule === 'katah') return katahChoice(g, p, q);
+      if (q.rule === 'oath') return oathChoice(g, p, q);
+      if (q.rule === 'doctrine') return doctrineChoice(g, p, q);
+      if (q.rule === 'wrath') return wrathChoice(g, p, q);
+    } catch (e) { return undefined; }
+    finally { DECIDER = was; }
+    return undefined;
+  }
+  if (typeof ARMY_RULES !== 'undefined') ARMY_RULES.chooser = ruleChoice;
+
   function takeMovement(g, p) {
     const T = buildTables(g, p);
+    if (RULES_ON(g)) rilePhase(g, p);
     for (const u of T.mine) {
       if (u.moveMode) continue;
       // 23.02 — an AIRCRAFT cannot make any move type but an ingress move
@@ -1193,7 +1457,8 @@ const AI = (() => {
         const foes = g.engagedWith(u);
         const out = foes.reduce((s, e) => s + look(T.melee, u, e), 0);
         const inc = foes.reduce((s, e) => s + damage(g, e, u, g.meleeLoadout(e, null), true), 0);
-        if (out * 1.15 < inc && !u.def.kw.includes('VEHICLE')) {
+        const free = RULES_ON(g) && ARMY_RULES.shootAfterFallBack(g, u) && !fights(g, u) && reach(u) > 12;
+        if (free || (out * 1.15 < inc && !u.def.kw.includes('VEHICLE'))) {
           let done = false;
           for (const c of candidates(g, u, 'normal')) {
             if (!g.tryMove(u, c.x, c.y, 'fallback')) { done = true; break; }
@@ -1203,6 +1468,7 @@ const AI = (() => {
         continue;
       }
 
+      calistusNow(g, u);
       const stay = posScore(g, u, u.x, u.y, T, p);
       let best = { s: stay, x: u.x, y: u.y, mode: 'stationary' };
 
@@ -1216,12 +1482,15 @@ const AI = (() => {
 
       // Advancing costs most shooting, so only consider it when standing still
       // is clearly not paying and the unit is not a gunline piece.
-      if (best.mode === 'stationary' && reach(u) <= 18) {
+      /* An army rule can make an advance free: the unit may still charge after it, or every
+         gun it has counts as an Assault weapon. Then it is weighed as the longer move it is. */
+      const freeAdvance = RULES_ON(g) && (ARMY_RULES.chargeAfter(g, u, 'advance') || ARMY_RULES.assaultAll(g, u));
+      if (freeAdvance || (best.mode === 'stationary' && reach(u) <= 18)) {
         for (const c of candidates(g, u, 'advance')) {
           if (g.canStandAt(u, c.x, c.y)) continue;
           if (g.pathCrossesEnemy(u, u.x, u.y, c.x, c.y, { mode: 'advance' })) continue;
-          const s = posScore(g, u, c.x, c.y, T, p) * 0.85;
-          if (s > best.s + 1) best = { s, x: c.x, y: c.y, mode: 'advance' };
+          const s = posScore(g, u, c.x, c.y, T, p) * (freeAdvance ? 1 : 0.85);
+          if (s > best.s + (freeAdvance ? 0.25 : 1)) best = { s, x: c.x, y: c.y, mode: 'advance' };
         }
       }
 
@@ -1367,7 +1636,7 @@ const AI = (() => {
       let reachable = r.reachable || g.reachableChargeTargets(u);
       /* H13 — 15.02. The roll fell short of everything. Roll again if the charge was worth
          making, there is a point to pay for it, and what it needed is no worse than an 8. */
-      if (!reachable.length && rerollOn(p) && stratOn(p) && worth > REROLL_WORTH && (g.cp[p] || 0) >= 1) {
+      if (!reachable.length && rerollOn(p) && stratOn(p) && worth > REROLL_WORTH && (g.cp[p] || 0) >= 1 && !u.chargeRerolled) {
         const ER = (typeof Game !== 'undefined' && Game.ENGAGEMENT_RANGE) || 2;
         const need = Math.min(...near.map(t => Math.ceil(g.gap(u, t) - ER)));
         if (need <= 8 && !g.useStratagem('reroll', p, { unit: u })) reachable = g.reachableChargeTargets(u);
@@ -1968,7 +2237,7 @@ const AI = (() => {
            buildTables, remainingWounds, avgDice, woundOn, reach, isMeleeUnit,
            avgCapped, reachOdds, zoneGap, takeIngress, fights,
            placeScoreSetUp, exposure, chooseScout, cardVP, cardSteps, cardObjective, cardKill, cardAction, CARD_POS,
-           worthOf, gunShare, takeCharge };
+           worthOf, gunShare, takeCharge, ruleChoice, fightProspects, blessingWorth, advanceGain };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = AI;

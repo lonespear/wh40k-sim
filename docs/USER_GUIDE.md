@@ -214,6 +214,15 @@ Two switches change what you watch. Both are off until you tick them, and both a
   centres, as every earlier battle was played. On, sight is between models, one clear line is
   enough, and only the models that can see the target fire (core rules 06.01, 13.10, 04.02).
   The rule is fixed when the battle starts and is saved and recorded with it.
+- **Army rules**, on Battle Setup. Off, no army plays its own army rule, as in every earlier
+  battle. On, each army that has one plays it: World Eaters roll eight dice at the start of
+  every battle round and spend them on up to two Blessings; Orks re-roll advances, shout their
+  war cry once and are riled up; Custodes ready their units each Command phase and spend that
+  on a ka'tah; Knights swear an oath before the battle; Space Marines choose a doctrine. The
+  detachment rules of the six lists in `data/chop/armies.json` are played with them. **The AI
+  makes every one of these choices, for both sides, including yours**, and the log says what
+  it chose; a picker for a human player is not built. `node tools/fx_report.js` lists what is
+  played and what is not.
 
 ## The Army Builder
 

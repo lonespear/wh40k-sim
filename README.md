@@ -152,6 +152,7 @@ Wilson intervals, n = 600 seat-swapped games per row (`docs/GLIDEPATH.md`, adden
 ```
 node tools/duel.js --games 600 --heur off                      # the A/A control
 node tools/duel.js --base ride,stage,ingress --heur cards,reroll   # several switches, on top of ones both seats share
+node tools/matchup.js --a chop --games 60 --sight models --rules written   # each army's own army rule played (js/armyrules.js)
 node tools/duel.js --games 600 --heur missionAware             # H1
 node tools/duel.js --games 600 --heur focusFire                # H2
 node tools/duel.js --games 600 --heur stratagems               # H5
@@ -182,7 +183,7 @@ difference at 95%** — is what stopped an earlier constant from being tuned on 
 | | |
 |---|---|
 | **Conformance ledger** | `docs/ENGINE_DELTA_11E.md` — every rule by its printed number, with its implementation state. Closing an item means finding a caller, not passing a test |
-| **Test suites** | **48 headless suites**, seeded, no dependencies. `npm test`, or `npm run test:fast` to skip the three long game-playing soaks. One of them (`uirun`) boots the real `index.html` through a dependency-free DOM shim and plays a whole battle through the UI |
+| **Test suites** | **49 headless suites**, seeded, no dependencies. `npm test`, or `npm run test:fast` to skip the three long game-playing soaks. One of them (`uirun`) boots the real `index.html` through a dependency-free DOM shim and plays a whole battle through the UI |
 | **Replay determinism** | A transcript stores the seed and the action stream, not observations. Replaying it must reproduce the game exactly: **0 desyncs across 1,535 actions in six recordings**, two of them human games, with the replayed final state identical to the recorded one, positions to four decimals (`tests/recrun.js`, `node tools/build_demos.js --report`) |
 | **Reachability audit** | Five rules were implemented, tested and callable by **no driver** — reserves/infiltrate, transports, objective actions, surge moves, and strategic reserves in the UI. "Implemented and tested" is not "reachable"; see `docs/USER_GUIDE.md` |
 | **Roster audit** | `node tools/audit_rosters.js` builds every cached tournament list and compares it against what the roster declares: **0 of 9,190 models missing across 179 lists**, exits non-zero on any shortfall. It was written after a suspicious result exposed the importer building most squads at minimum size — 64% of models missing, unevenly by faction, and invisible in the points total because points are read from the roster text rather than recomputed |
@@ -248,7 +249,7 @@ written and could not be seen because no driver had ever used a stratagem.
 ```
 python tools/bootstrap.py            # what is present, what is missing, and why each matters
 python tools/bootstrap.py --build    # fetch and build it, in the order that works
-npm test                             # 48 suites (npm run test:fast skips the 3 long soaks)
+npm test                             # 49 suites (npm run test:fast skips the 3 long soaks)
 python serve.py                      # http://127.0.0.1:8731/
 ```
 
@@ -315,6 +316,7 @@ js/ai.js          the AI opponent: greedy scorer, no lookahead; reserves and for
 js/primaries.js   per-player primary scoring: clause compiler and evaluator
 js/secondaries.js secondary scoring, Fixed and Tactical modes
 js/actions.js     Objective Actions (M8)
+js/armyrules.js   each army's own rule, played: the roll, the shout, the stance, the oath, the doctrine
 js/layouts.js     published terrain layout cards; card space -> engine space
 js/roster.js      full tournament roster parser (New Recruit long / WTC / GW app)
 js/compendium.js  compendium data layer: search, points tiers, datasheet conversion
@@ -361,7 +363,7 @@ tools/extract_rules.py         core rules PDF -> data/rules_core.json
 tools/extract_stratagems.py    faction pack PDFs -> data/stratagems.json (REFERENCE only)
 tools/fetch_missions.py        primary mission cards and terrain layouts -> data/missions/
 
-tests/                    48 headless suites — see tests/README.md
+tests/                    49 headless suites — see tests/README.md
                           uirun boots the real index.html and plays a whole battle through
                           the UI; _dom.js is a dependency-free DOM, _page.js the loader
 layouts/PROVENANCE.md     WHICH terrain cards the 20 transcriptions describe — read before

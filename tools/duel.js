@@ -30,11 +30,11 @@ const { execFile } = require('child_process');
 
 function args() {
   const a = { games: 100, lists: 8, perFaction: 2, seed: 1, heur: 'missionAware',
-              boards: 'published', rounds: 5, workers: 1, shard: null, mode: 'true', sight: 'centre', base: '' };
+              boards: 'published', rounds: 5, workers: 1, shard: null, mode: 'true', sight: 'centre', base: '', rules: '' };
   const v = process.argv.slice(2);
   for (let i = 0; i < v.length; i++) {
     const k = v[i].replace(/^--?/, '');
-    if (k === 'heur' || k === 'boards' || k === 'shard' || k === 'mode' || k === 'sight' || k === 'base') a[k] = v[++i];
+    if (k === 'heur' || k === 'boards' || k === 'shard' || k === 'mode' || k === 'sight' || k === 'base' || k === 'rules') a[k] = v[++i];
     else if (k in a) a[k] = +v[++i];
   }
   return a;
@@ -55,6 +55,7 @@ function wilson(k, n, z = 1.96) {
   const E = makeCtx();
   const { Game, MISSIONS, DEPLOYMENTS, TERRAIN_LAYOUTS, AI } = E;
   if (A.sight === 'models') Game.SIGHT = 'models';
+  if (A.rules && A.rules !== 'off') Game.ARMY_RULES = true;
   const BOARDS = CTX.boardSet(TERRAIN_LAYOUTS, A.boards);
 
   const picked = sample(pool, A.lists, A.perFaction);
@@ -82,7 +83,7 @@ function wilson(k, n, z = 1.96) {
          '--lists', String(A.lists), '--perFaction', String(A.perFaction),
          '--seed', String(A.seed), '--heur', String(A.heur), '--boards', String(A.boards),
          '--rounds', String(A.rounds), '--mode', String(A.mode), '--sight', String(A.sight),
-         ...(A.base ? ['--base', String(A.base)] : [])],
+         ...(A.base ? ['--base', String(A.base)] : []), ...(A.rules ? ['--rules', String(A.rules)] : [])],
         { cwd: CTX.ROOT, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 },
         (e, out) => e ? rej(e) : res(out)))));
     const tot = outs.map(o => JSON.parse(o)).reduce((a, b) => ({
