@@ -1351,7 +1351,7 @@ const AI = (() => {
       const cand = g.live(p).filter(ok).map(u => ({ u, gain: advanceGain(g, u) })).filter(x => x.gain > 0.15).sort((a, b) => b.gain - a.gain);
       if (!cand.length) continue;
       if (r.kind === 'many' && g.round < 4 && cand.length < Math.min(2, r.max)) continue;   // once a battle: wait for two
-      ARMY_RULES.rile(g, r, cand.slice(0, r.max).map(x => x.u));
+      g.armyRile(r.unit, r.kind, cand.slice(0, r.max).map(x => x.u));
     }
   }
 
@@ -1397,7 +1397,7 @@ const AI = (() => {
       else with2 = Math.max(with2, reachOdds(gp, m + 2) * v);
     }
     const top = Math.max(1, ...g.live(1 - u.owner).map(e => killValue(g, e)));
-    if (best / top < 0.6 && (with2 - best) / top >= 0.2) ARMY_RULES.useKatah(g, u, 'calistus');
+    if (best / top < 0.6 && (with2 - best) / top >= 0.2) g.armyKatah(u, 'calistus');
   }
 
   /* ---- Imperial Knights ---- */
@@ -1623,7 +1623,22 @@ const AI = (() => {
           best.y = u.y + (best.y - u.y) * f;
         }
       }
-      if (g.tryMove(u, best.x, best.y, best.mode)) g.remainStationary(u);
+      let refused = g.tryMove(u, best.x, best.y, best.mode);
+      /* The spot was chosen before the advance roll, for an average roll. A person rolls and then
+         moves as far toward it as the dice allow; the AI used to find the spot out of reach and
+         stand still, having advanced nowhere. Pull the destination back down the same line. */
+      if (refused && best.mode === 'advance' && u.advanceRoll) {
+        const bonus = RULES_ON(g) ? ARMY_RULES.moveBonus(g, u) : 0;
+        const allow = Math.max(0, u.def.m + bonus + u.advanceRoll - (u.skies ? 2 : 0) - (u.skies ? 0 : (u.z || 0)));
+        const d = Math.hypot(best.x - u.x, best.y - u.y) || 1;
+        for (const f of [1, 0.85, 0.7, 0.5, 0.3]) {
+          const k = Math.min(1, (allow * f - 0.01) / d);
+          if (k <= 0) break;
+          refused = g.tryMove(u, u.x + (best.x - u.x) * k, u.y + (best.y - u.y) * k, 'advance');
+          if (!refused) break;
+        }
+      }
+      if (refused) g.remainStationary(u);
     }
   }
 

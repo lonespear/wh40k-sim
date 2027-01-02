@@ -68,7 +68,7 @@ const BOSS  = D({ id: 'bo', name: 'Boss', models: 1, w: 4, kw: ['INFANTRY', 'CHA
 function game(mine, theirs, o) {
   o = o || {};
   FACTIONS.__osA = mine; FACTIONS.__osB = theirs;
-  const army = (f, defs, det) => ({ name: f, faction: f, detachments: det || [], units: defs.map((d, i) => Object.assign({ defId: d.id, name: d.name }, (o.leads && f === '__osA' && o.leads[i] != null) ? { leads: [o.leads[i]] } : {})) });
+  const army = (f, defs, det) => ({ name: f, faction: f, detachments: det || [], units: defs.map((d, i) => { const L = f === '__osA' ? o.leads : o.leadsB; return Object.assign({ defId: d.id, name: d.name }, (L && L[i] != null) ? { leads: [L[i]] } : {}); }) });
   const g = new Game({ size: 2000, rounds: 5, seed: o.seed || 5, missionId: MISSIONS[0].id, deployId: DEPLOYMENTS[0].id, layoutId: TERRAIN_LAYOUTS[0].id,
                        armies: [army('__osA', mine, o.detA), army('__osB', theirs, o.detB)], armyRules: o.rules === undefined ? 'full' : o.rules });
   g.ruleChooser = o.chooser || ((gg, p, q) => q.rule !== 'strat' ? undefined : q.options ? q.options[0] : true);
@@ -135,6 +135,91 @@ console.log('== Deadly Demise ==');
   g.applyDamage(h, [], 2 + 4);
   ok(h.dead && g.rules.demise && g.rules.demise.rolls === 1, 'the leader falls with the last of them: one roll');
   ok(wounds(f) === w0 - 3, 'and the blast lands', w0 - wounds(f));
+}
+
+/* ============================== A.08, 24.08 variants, 24.17, 24.24, 08.01-08.04, 09.06 */
+console.log('== destroyed by an attack; the other printed forms; Hover; Lone Operative; the Command phase in order ==');
+{
+  const SPIKE = { n: 'Spike', type: 'R', rng: 48, a: '2', sk: 3, s: 14, ap: 4, d: '6', kw: [] };
+  const SHOOTER = D({ id: 'sh', name: 'Shooter', models: 5, weapons: [SPIKE] });
+  const g = game([SHOOTER], [TANK, FOE], { detA: [], detB: [] });
+  const s = unit(g, 'Shooter', 0), t = unit(g, 'Tank', 1), f = unit(g, 'Foe', 1);
+  put(s, 20, 20); put(t, 40, 20); put(f, 44, 20); at(g, 0, 'shooting', 2);
+  dice(g, 6);
+  let rolledWhenItFell = null;
+  const inner = g.applyDamage.bind(g);
+  g.applyDamage = function (u, ...rest) { const r = inner(u, ...rest); if (u === t && t.dead && rolledWhenItFell === null) rolledWhenItFell = !!g.rules.demise; return r; };
+  const w0 = wounds(f);
+  g.resolveAttacks(s, t, [SPIKE], false);
+  ok(t.dead && rolledWhenItFell === false, 'A.08: a model destroyed by an attack does not roll for Deadly Demise as it falls');
+  ok(g.rules.demise && g.rules.demise.rolls === 1 && wounds(f) === w0 - 3, 'it rolls once the attacking unit\'s attacks are resolved, and the blast lands then', w0 - wounds(f));
+}
+{
+  const HULK = ONE({ id: 'hk', name: 'Hulk', kw: ['VEHICLE'], abilities: [A('Deadly Demise 2D6')] }), TITAN = ONE({ id: 'tt', name: 'Titan', kw: ['VEHICLE'], abilities: [A('Deadly Demise 2D6+6')] });
+  const BIGFOE = D({ id: 'bf', name: 'Big Foe', models: 20, w: 2 });
+  const g = game([HULK, TITAN], [BIGFOE], { detA: [], detB: [] });
+  const h = unit(g, 'Hulk', 0), tt = unit(g, 'Titan', 0), f = unit(g, 'Big Foe', 1);
+  put(h, 20, 20); put(tt, 20, 50); put(f, 24, 20);
+  let w0 = wounds(f); dice(g, 6); kill(g, h);
+  ok(w0 - wounds(f) === 12, 'Deadly Demise 2D6 is two dice', w0 - wounds(f));
+  put(tt, 28, 20); w0 = wounds(f); kill(g, tt);
+  ok(w0 - wounds(f) === 18, 'and 2D6+6 is two dice and six', w0 - wounds(f));
+}
+{
+  const FLY = ['VEHICLE', 'FLY'];
+  const SKIMMER = ONE({ id: 'sk', name: 'Skimmer', m: 12, kw: FLY }), HOVERER = ONE({ id: 'hv', name: 'Hoverer', m: 12, kw: FLY, abilities: [A('Hover')] });
+  const g = game([SKIMMER, HOVERER], [FOE], { detA: [], detB: [] });
+  const a = unit(g, 'Skimmer', 0), b = unit(g, 'Hoverer', 0);
+  a.skies = true; b.skies = true;
+  ok(g.moveAllowance(a) === 10 && g.moveAllowance(b) === 12, '24.17 Hover: taking to the skies costs 2" of Move, and a unit that hovers nothing');
+  const g1 = game([HOVERER], [FOE], { detA: [], detB: [], rules: true });
+  const c = unit(g1, 'Hoverer', 0); c.skies = true;
+  ok(g1.moveAllowance(c) === 10, 'below the second level of army rules it is not played');
+}
+{
+  const AGENT = D({ id: 'ag', name: 'Agent', models: 1, w: 4, kw: ['INFANTRY', 'CHARACTER'], abilities: [A('Lone Operative')] });
+  const SPY = D({ id: 'sy', name: 'Spy', models: 1, w: 4, kw: ['INFANTRY', 'CHARACTER'], abilities: [A('Lone Operative 18"')] });
+  const LEADER = D({ id: 'ld', name: 'Leading Agent', models: 1, w: 4, kw: ['INFANTRY', 'CHARACTER'], abilities: [A('Leader'), A('Lone Operative')] });
+  const g = game([FOE], [AGENT, SPY, HOST, LEADER], { detA: [], detB: [] });
+  const s = unit(g, 'Foe', 0), ag = unit(g, 'Agent', 1), sy = unit(g, 'Spy', 1);
+  put(s, 20, 20); put(ag, 36, 20); put(sy, 20, 36); at(g, 0, 'shooting', 2);
+  const can = x => g.validTargets(s, GUN).includes(x);
+  ok(!can(ag) && can(sy), '24.24 Lone Operative: not a target from more than 12" away; the 18" form is, at 15"');
+  put(ag, 30, 20);
+  ok(can(ag), 'from within 12" it is');
+  put(sy, 20, 42);
+  ok(!can(sy), 'and the 18" form is not a target from further than that');
+  const g2 = game([FOE], [HOST, LEADER], { detA: [], detB: [] });
+  ok(g2.units.filter(u => u.owner === 1 && !u.merged).length === 2, 'a lone operative that leads nothing stands alone');
+  const s2 = unit(g2, 'Foe', 0), la = unit(g2, 'Leading Agent', 1);
+  put(s2, 20, 20); put(la, 40, 20); at(g2, 0, 'shooting', 2);
+  ok(!g2.validTargets(s2, GUN).includes(la), 'and is hidden by the ability');
+  const g3 = game([FOE], [HOST, LEADER], { detA: [], detB: [], leadsB: { 1: 0 } });
+  const host = g3.units.find(u => u.owner === 1 && !u.merged), s3 = unit(g3, 'Foe', 0);
+  put(s3, 20, 20); put(host, 40, 20); at(g3, 0, 'shooting', 2);
+  ok(g3.validTargets(s3, GUN).includes(host), 'part of an attached unit, it is not');
+}
+{
+  const PACK = D({ id: 'pk2', name: 'Pack', models: 3, w: 3, kw: ['INFANTRY', 'WORLD EATERS'], abilities: [F('Blessings of Khorne')] });
+  const LORD = D({ id: 'lo2', name: 'Bound Lord', models: 1, w: 6, kw: ['INFANTRY', 'WORLD EATERS', 'CHARACTER'], abilities: [F('Blessings of Khorne'), A('Leader'), A('Rage Eternal')] });
+  const g = game([PACK, LORD], [FOE], { detA: ['Berzerker Warband'], detB: [], leads: { 1: 0 }, cp: 0, cpB: 0 });
+  const h = g.units.find(u => u.owner === 0 && !u.merged);
+  g.applyDamage(h, [], 6);                              // two of the three fall: half strength
+  ok(h.models === 2, 'a pack of three and its lord, two of the pack destroyed');
+  g.activePlayer = 0; g.phase = 'command'; dice(g, 1);
+  g.startTurn();
+  ok(g.cp[0] === 1 && g.cp[1] === 1, '08.02: both players gain a Command point');
+  ok(h.battleShocked === true, '08.03: at half strength it tests for battle-shock, and 1+1 fails');
+  ok(h.models === 3, '08.04: only then does Rage Eternal return a model, too late to spare it the test');
+}
+{
+  const g = game([SQUAD], [FOE], { detA: [], detB: [] });
+  const s = unit(g, 'Squad', 0);
+  at(g, 0, 'movement', 2);
+  g.remainStationary(s);
+  ok(s.moveMode === 'stationary', '09.04: a unit that remains stationary has not moved');
+  s.moveMode = null; g.rollAdvance(s); g.remainStationary(s);
+  ok(s.moveMode === 'advance', '09.06: a unit whose advance roll was made has advanced, even if it then goes nowhere');
 }
 
 /* ================================================================ 15.01 */
@@ -211,12 +296,12 @@ console.log('== Knights ==');
   const g = game([LANCER, PALADIN, ERRANT, ARMIGER, ARM2, ARM3], [FOE], { detA: ['Freeblade Company'], detB: [], chooser: (gg, p, q) => q.options ? q.options[0] : undefined });
   const [l, pa, e, a1, a2, a3] = ['Lancer', 'Paladin', 'Errant', 'Armiger', 'Armiger Two', 'Armiger Three'].map(n => unit(g, n, 0)), f = unit(g, 'Foe', 1);
   put(l, 10, 10); put(a1, 10, 18); put(pa, 30, 10); put(a2, 30, 18); put(e, 50, 10); put(a3, 50, 36); put(f, 30, 40);
-  at(g, 0, 'command', 2); R.startTurn(g, 0);
+  at(g, 0, 'command', 2); R.commandAbilities(g, 0);
   ok(a1.duty && a1.duty.id === 'lancer' && R.chargeAfter(g, a1, 'advance') && !R.chargeAfter(g, a2, 'advance'), "Lancer's Duty: the Armiger within 12\" may charge after advancing");
   const x = g.fxFor(a2, f, GUN, false), m = g.fxFor(a2, f, FIST, true);
   ok(a2.duty.id === 'paladin' && x.grant.includes('Lethal Hits') && !x.grant.includes('Lance') && m.grant.includes('Lance'), "Paladin's Duty: Lethal Hits on every weapon, Lance on the melee ones");
   ok(!a3.duty && !R.assaultAll(g, a3), 'an Armiger more than 12" from its Knight gets nothing');
-  put(a3, 50, 18); g.turnNo = 4; R.startTurn(g, 0);
+  put(a3, 50, 18); g.turnNo = 4; R.commandAbilities(g, 0);
   ok(a3.duty.id === 'errant' && R.assaultAll(g, a3), "Errant's Duty: every gun an Assault weapon");
   dice(g, 5); ok(R.advanceRoll(g, a3, 2) >= 5, 'and a low advance roll is made again');
   g.turnNo = 6;

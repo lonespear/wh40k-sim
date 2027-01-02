@@ -272,8 +272,10 @@ console.log('== a lord who brings his own back; a champion who kills his own, an
   g.cp[0] = 0; g.applyDamage(h, [], 6); g.cp[0] = 3;
   ok(h.models === 2, 'two of the pack fall');
   at(g, 0, 'command', 2); R.startTurn(g, 0);
+  ok(h.models === 2, 'nothing returns at the start of the Command phase');
+  R.commandAbilities(g, 0);
   ok(h.models === 3, 'Rage Eternal: one returns in the Command phase');
-  R.startTurn(g, 0); R.startTurn(g, 0);
+  R.commandAbilities(g, 0); R.commandAbilities(g, 0);
   ok(h.models === 4, 'and never more than it started with');
 }
 {

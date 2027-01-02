@@ -201,6 +201,9 @@ pinned properly, in `strat_body.js`, and was checked to fail against the pre-fix
                                 #   Space Marine doctrines and a detachment's single re-roll;
                                 #   the AI's choices are legal; a game that was not asked for
                                 #   army rules plays none; one that was saves, loads and replays
+    node tests/taperun.js       # a recorded battle with army rules replays exactly, whoever answered the
+                                #   army's choices: the answers ride on the tape, and riling and ka'tahs
+                                #   are recorded actions
     node tests/oppstratrun.js   # Deadly Demise (24.08), one stratagem on a unit in a phase (15.01), and the
                                 #   detachment stratagems of the Knights, Space Marines, Custodes and Orks
                                 #   lists: what each costs, when it is offered, and what it does to the dice

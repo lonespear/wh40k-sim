@@ -119,6 +119,8 @@ function apply(g, a) {
     case 'formation':  return g.setFormation(by(a.uid), a.formation, a.facing);
     case 'stratagem':  return g.useStratagem(a.id, a.player,
                          { unit: by(a.unit), target: by(a.target) });
+    case 'rile':       return g.armyRile(by(a.uid), a.how, (a.targets || []).map(by).filter(Boolean));
+    case 'katah':      return g.armyKatah(by(a.uid), a.id);
     case 'ingress':    return g.ingress(by(a.uid), a.x, a.y);
     case 'reserve':    return g.setReserve(by(a.uid), a.on);
     /* M8 — an objective action. Older transcripts stored the target's id alone;
@@ -213,6 +215,8 @@ for (const f of files) {
        that was recorded. */
     if (a.before && a.before.rng != null && g.rand && g.rand.setState)
       g.rand.setState(a.before.rng);
+    // an army's own choices made during this action, fed back in the order they were given
+    g.answerFeed = a.answers ? a.answers.slice() : null;
     /* RECOVER AN ADVANCE ROLL A TRANSCRIPT PREDATES.
        js/record.js now writes the 09.06 roll down as its own decision, but the
        recordings made before it do not have one: the D6 was drawn between two

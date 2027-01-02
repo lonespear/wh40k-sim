@@ -107,11 +107,31 @@ const ARMY_RULES = (() => {
   }
 
   /* --------------------------------------------------------------- choosing */
+  /* Every answer can be written down and read back, so that a recorded battle replays whoever
+     answered, a person included. g.answerLog, when there is one, collects each answer in a form
+     that survives JSON; g.answerFeed, while it holds any, is read in place of asking. */
+  const sameOpt = (a, b) => a === b || (Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => x === b[i]));
+  function encodeAnswer(q, a) {
+    if (Array.isArray(q.options)) return { i: q.options.findIndex(o => sameOpt(o, a) || (!!o && !!a && o.unit === a)) };
+    if (a && typeof a === 'object' && a.uid != null) return { u: a.uid };
+    return { v: a === undefined ? null : a };
+  }
+  function decodeAnswer(g, q, r) {
+    if (!r) return undefined;
+    if ('i' in r) return r.i < 0 ? (Array.isArray(q.options && q.options[0]) ? [] : null) : (q.options || [])[r.i];
+    if ('u' in r) return g.units.find(x => x.uid === r.u) || null;
+    return r.v;
+  }
   function ask(g, p, q) {
-    const f = g.ruleChooser || api.chooser;
     let a;
-    if (typeof f === 'function') { try { a = f(g, p, q); } catch (e) { a = undefined; } }
-    return a === undefined ? fallback(g, p, q) : a;
+    if (g.answerFeed && g.answerFeed.length) a = decodeAnswer(g, q, g.answerFeed.shift());
+    else {
+      const f = g.ruleChooser || api.chooser;
+      if (typeof f === 'function') { try { a = f(g, p, q); } catch (e) { a = undefined; } }
+      if (a === undefined) a = fallback(g, p, q);
+    }
+    if (g.answerLog) g.answerLog.push(encodeAnswer(q, a));
+    return a;
   }
 
   /* =====================================================================
@@ -502,19 +522,32 @@ const ARMY_RULES = (() => {
         say(g, p, `<b>Objective Ravaged</b> — ${u.name} secures the objective it stands on.`);
       }
     }
-    if (g.rules.full) for (const u of g.units) {
+    if (s.katah) for (const u of g.units) if (u.owner === p && !u.dead && has(u, 'katah')) u.readied = true;
+    selectDoctrine(g, p);
+    if (s.det.includes('freeblade company')) {
+      for (const u of g.units) {
+        if (u.owner !== p || !onTable(u) || !kw(u, 'IMPERIAL KNIGHTS')) continue;
+        let healed = 0;
+        for (const grp of g.constructor.ensureGroups(u)) if (grp.n > 0 && grp.cur < grp.w) { grp.cur++; healed++; }
+        if (healed) { g.constructor.syncUnit(u); say(g, p, `<b>${u.name}</b> regains ${healed} wound${healed === 1 ? '' : 's'} (Knights of Legend).`); }
+      }
+    }
+  }
+  /** 08.04 — abilities used "in your Command phase": after Core CP and after battle-shock. */
+  function commandAbilities(g, p) {
+    const s = st(g, p);
+    if (!g.rules || !g.rules.full || !s) return;
+    for (const u of g.units) {
       if (u.owner !== p || !onTable(u) || !(u.leaders && u.leaders.length) || !named(u, 'rage eternal')) continue;
       const grp = g.constructor.ensureGroups(u).find(x => !x.fromLeader && x.n > 0 && x.n < x.start);
       if (!grp) continue;
       grp.n++; g.constructor.syncUnit(u);
       say(g, p, `<b>Rage Eternal</b> — one destroyed model returns to ${u.name} (${u.models} models).`);
     }
-    if (s.katah) for (const u of g.units) if (u.owner === p && !u.dead && has(u, 'katah')) u.readied = true;
-    selectDoctrine(g, p);
     /* A big Knight's duty, lent to one Armiger within 12" until the next Command phase. The pack
        carries what each duty does; that it is given in the Command phase, to one Armiger within
        12", one duty to an Armiger at a time, is the codex's Bondsman rule as remembered. */
-    if (s.chivalric && g.rules.full) for (const k of g.units) {
+    if (s.chivalric) for (const k of g.units) {
       if (k.owner !== p || !onTable(k)) continue;
       const m = (k.def.abilities || []).map(a => /^([a-z]+)'s duty \(bondsman\)$/.exec(norm(a.n))).find(Boolean);
       if (!m || !DUTIES.includes(m[1])) continue;
@@ -524,14 +557,6 @@ const ARMY_RULES = (() => {
       if (!pick || !options.includes(pick)) continue;
       pick.duty = { id: m[1], turn };
       say(g, p, `<b>${k.name}</b> lends ${pick.name} its duty until the next Command phase: ${DUTY_SAYS[m[1]]}.`);
-    }
-    if (s.det.includes('freeblade company')) {
-      for (const u of g.units) {
-        if (u.owner !== p || !onTable(u) || !kw(u, 'IMPERIAL KNIGHTS')) continue;
-        let healed = 0;
-        for (const grp of g.constructor.ensureGroups(u)) if (grp.n > 0 && grp.cur < grp.w) { grp.cur++; healed++; }
-        if (healed) { g.constructor.syncUnit(u); say(g, p, `<b>${u.name}</b> regains ${healed} wound${healed === 1 ? '' : 's'} (Knights of Legend).`); }
-      }
     }
   }
   /** End of player p's turn. */
@@ -832,17 +857,30 @@ const ARMY_RULES = (() => {
      within 6" suffers the mortal wounds the ability names, rolled for each unit. Three stratagems
      wait for this moment. The engine resolves it where the model falls, which is before any attacks
      its killer has left; with one target those attacks have nothing to hit, so nothing is lost. */
-  const demiseOf = def => { for (const a of (def.abilities || [])) { const m = /deadly demise\s*(d?\d+(?:\s*\+\s*\d+)?)/i.exec(a.n || ''); if (m) return m[1].toLowerCase().replace(/\s+/g, ''); } return null; };
-  function rollX(g, X) {
-    const m = /^(d)?(\d+)(?:\+(\d+))?$/.exec(X);
+  const demiseOf = def => { for (const a of (def.abilities || [])) { const m = /deadly demise\s*((?:\d*d\d+|\d+)(?:\s*\+\s*\d+)?)/i.exec(a.n || ''); if (m) return m[1].toLowerCase().replace(/\s+/g, ''); } return null; };
+  function rollX(g, X) {                 // D3, D6, D6+2, 2D6, 3D6, 2D6+6, or a number
+    const m = /^(?:(\d*)d(\d+)|(\d+))(?:\+(\d+))?$/.exec(X);
     if (!m) return 1;
-    const sides = +m[2], r = m[1] ? (sides === 3 ? Math.ceil(d6(g) / 2) : d6(g)) : sides;
-    return r + (m[3] ? +m[3] : 0);
+    let r = 0;
+    if (m[3]) r = +m[3];
+    else for (let i = 0, n = +(m[1] || 1); i < n; i++) r += (+m[2] === 3 ? Math.ceil(d6(g) / 2) : d6(g));
+    return r + (m[4] ? +m[4] : 0);
   }
   function onDestroyed(g, u, fell) {
     if (!g.rules || !g.rules.full) return;
+    if (g._attacking) { (g.rules.destroyed = g.rules.destroyed || []).push([u, fell]); return; }   // A.08
+    destroyedNow(g, u, fell);
+  }
+  function destroyedNow(g, u, fell) {
     for (const f of fell || []) if (f.def) { const X = demiseOf(f.def); if (X) demise(g, u, f.def, X, f.n); }
     fallen(g, u, fell || []);
+  }
+  /** The attacking unit's attacks are resolved: now the rules of the models they destroyed (A.08). */
+  function flushDestroyed(g) {
+    while (g.rules && g.rules.destroyed && g.rules.destroyed.length) {
+      const [u, fell] = g.rules.destroyed.shift();
+      destroyedNow(g, u, fell);
+    }
   }
   /** `slain` models of unit u, with datasheet def and Deadly Demise X, have just been destroyed. */
   function demise(g, u, def, X, slain) {
@@ -1169,7 +1207,12 @@ const ARMY_RULES = (() => {
     'phobos shadow force': 'shooting without losing Hidden (the D6" move is not played)'
   };
   /** The checklist line for a rule by its printed name ("Detachment: Rule name" or the army rule's name), or null. */
-  const played = name => PLAYED[norm(String(name).split(':')[0])] || null;
+  const played = name => {
+    const k = norm(String(name).split(':')[0]);
+    return PLAYED[k] || (/^deadly demise\b/.test(k) ? PLAYED['deadly demise d6']
+      : /^lone operative\b/.test(k) ? 'not visible to enemy models further off than 12" (or the distance it names) unless it is part of an attached unit (24.24)'
+      : /^hover\b/.test(k) ? 'taking to the skies costs it no Move (24.17)' : null);
+  };
   const NOT_PLAYED = [
     { army: 'World Eaters', what: 'Angron returning on a triple 6 (Reborn in Blood)' },
     { army: 'Orks', what: 'riling aircraft by a leader arriving from reserves (Flyboss)' },
@@ -1224,7 +1267,7 @@ const ARMY_RULES = (() => {
 
   const api = {
     STRATS, WARLORD_CP, warlordOf, init, beginBattle, startRound, startTurn, endTurn, endRound, onKill, startFight, onAttack, rerolls, carnage,
-    onDuty, onDestroyed, onCharge, onMoveEnd, endPhase, forceDesperate, extraHazards, onFallBack, afterShot, hazardMod, surgeFlat, freeAdvance,
+    onDuty, onDestroyed, flushDestroyed, commandAbilities, encodeAnswer, decodeAnswer, onCharge, onMoveEnd, endPhase, forceDesperate, extraHazards, onFallBack, afterShot, hazardMod, surgeFlat, freeAdvance,
     advanceRoll, chargeBonus, chargeReroll, chargeAfter, shootAfterFallBack, assaultAll, moveBonus, pileMax, ocBonus, ldBonus,
     inv, fnpMortal, keepsHidden, fx, holds, plays, has, riled, rilers, rile, useKatah, inKatah, blessed, quality, doctrine,
     blessingOptions, payable, summary, ask, fallback,

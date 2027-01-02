@@ -3164,3 +3164,53 @@ is an upper reading for the reason already given: Chop has 28 rules played and 2
 other four lists have 4 to 15 waiting. And a result that says a rule made a list worse should be
 traced before it is explained. This one was explained first, in the ledger and in the crib sheet,
 and the explanation was a story.
+
+
+## Addendum, 2027-01-02 (midday) — the game before the player
+
+**Direction.** The owner's instruction: build the game exactly as a person plays it, in the
+printed sequence, and make a battle perfectly replayable; tuning how the AI decides comes after.
+So this entry and the ones after it are about the engine and the record, not about win rates.
+The stacked branches were merged into `main` and work now goes straight there.
+
+**Method.** `data/rules_core.json` has 144 numbered sections. 85 are cited by number in the code.
+The other 59 were read by title: most are definitions (what an army is, what a datasheet holds)
+or the "start of phase" and "end of phase" steps that have no rule of their own. Every core
+ability (24.03 to 24.38) was then checked by name. What that turned up, and what was fixed:
+
+| Rule | What was wrong | Now |
+|---|---|---|
+| 09.02, 09.06 | **The AI chose an advance destination before the roll, for an average roll of 3.5". On a lower roll the engine refused the move and the unit stood still**, having advanced nowhere. A person rolls and then moves as far as the dice allow. | The destination is pulled back along the same line. In every configuration. |
+| 09.04, 09.06 | A unit that rolled to advance and then did not move counted as having remained stationary. | It has advanced: no charge, no action, Assault weapons only. |
+| 08.01 to 08.04 | Core CP was gained before the start-of-phase rules, and every army rule ran before battle-shock, so a model returned "in your Command phase" could lift its unit over half strength before the test. | Start-of-phase rules, then CP, then battle-shock, then Command-phase abilities (Rage Eternal, the Knights' duties). |
+| A.08 | A model destroyed by an attack resolved its "when destroyed" rules as it fell. | They wait until the attacking unit's attacks are resolved (Deadly Demise, its three stratagems, the champion who gets back up). |
+| 24.08 | Deadly Demise 2D6, 3D6 and 2D6+6 (12 datasheets) were not read. | Read and rolled. |
+| 24.24 | **Lone Operative** was not played (11 datasheets). | Not a ranged target from further than 12", or the distance it names, unless part of an attached unit. |
+| 24.17 | **Hover** was not played (20 datasheets). | Taking to the skies costs it no Move. |
+
+The first two rows change every game the AI plays, with all settings off as well. **The
+settings-off baseline this ledger has compared against since the first entry is retired**; the
+new one was taken at this commit. The other five are played at the second level of army rules
+(`--rules full`), like Deadly Demise before them.
+
+### Replaying a battle with army rules
+
+`js/record.js` writes down the engine calls a battle is made of and a replay makes them again.
+With army rules on that was not the whole battle, in two ways.
+
+- **An army's choices are answered in the middle of an engine call.** If a person answers
+  ("Ask me for"), or any chooser other than the one doing the replay, the tape did not have the
+  answers and the replay diverged. Each answer is now written on the action that asked for it and
+  fed back on replay.
+- **Two army actions were not engine calls at all**: riling Ork units up and entering a ka'tah.
+  The AI called the rules module directly, so neither was on any tape. They go through the engine
+  now (`armyRile`, `armyKatah`) and are recorded.
+
+`tests/taperun.js` (14 assertions) records a whole battle in which a chooser that is nothing like
+the AI answers every question, replays the tape with the AI standing by, and gets the same final
+state: score, Command points, every unit's position and strength. Without the answers on the tape
+the same replay is refused or ends elsewhere, which the test also checks. It was this test that
+found the advance bug: the replay came back 2 Command points richer, because a stratagem paid
+for on an advance that was then refused never happened again.
+
+51 fast suites pass.

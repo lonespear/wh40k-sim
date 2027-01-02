@@ -116,6 +116,8 @@ function apply(g, a) {
     // 15.01 — the target line rides in ctx; without it the replay is refused
     case 'stratagem':  return g.useStratagem(a.id, a.player,
                          { unit: by(a.unit), target: by(a.target) });
+    case 'rile':       return g.armyRile(by(a.uid), a.how, (a.targets || []).map(by).filter(Boolean));
+    case 'katah':      return g.armyKatah(by(a.uid), a.id);
     case 'ingress':    return g.ingress(by(a.uid), a.x, a.y);
     case 'reserve':    return g.setReserve(by(a.uid), a.on);
     case 'endPhase':   return g.nextPhase();

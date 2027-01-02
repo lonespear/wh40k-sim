@@ -31,7 +31,7 @@ const REC = (() => {
                 'setFormation', 'useStratagem', 'startAction', 'ingress',
                 'setReserve', 'deployUnit', 'nextPhase', 'overrunPileIn',
                 'pileIn', 'consolidate', 'takeToTheSkies', 'declareMobile',
-                'embarkAtStart', 'embark', 'disembark', 'undo'];
+                'embarkAtStart', 'embark', 'disembark', 'armyRile', 'armyKatah', 'undo'];
 
   let on = false, g = null, orig = null, tape = null;
   /* resolveMelee resolves each weapon through resolveAttacks, and both are
@@ -55,6 +55,10 @@ const REC = (() => {
       /* 18 — a unit that got into a transport is off the board, and one that
          got out is somewhere the tape has to state: the disembark position is a
          choice, not a consequence of the transport's position. */
+      /* An army's own actions (js/engine.js armyRile, armyKatah): which units were riled up and by
+         whom, and the ka'tah a unit entered. Neither shows on the board. */
+      case 'armyRile':         return { kind: 'rile', uid: uid(a[0]), how: a[1], targets: (a[2] || []).map(uid) };
+      case 'armyKatah':        return { kind: 'katah', uid: uid(a[0]), id: a[1] };
       case 'embarkAtStart':    return { kind: 'embarkStart', uid: uid(a[0]), into: uid(a[1]) };
       case 'embark':           return { kind: 'embark', uid: uid(a[0]), into: uid(a[1]) };
       case 'disembark':        return { kind: 'disembark', uid: uid(a[0]), x: a[1], y: a[2] };
@@ -179,6 +183,7 @@ const REC = (() => {
       actions: [],
     };
     orig = {};
+    g.answerLog = [];
     for (const name of WRAP) {
       if (typeof g[name] !== 'function') continue;
       orig[name] = g[name].bind(g);
@@ -198,6 +203,10 @@ const REC = (() => {
         const before = { phase: g.phase, round: g.round, active: g.activePlayer,
                          fightTurn: g.fightTurn, fightStep: g.fightStep,
                          rng: (g.rand && g.rand.getState) ? g.rand.getState() : null };
+        /* An army's own choices made while this call ran (a stratagem taken, a Blessing picked):
+           js/armyrules.js writes each answer to g.answerLog, and they ride on the action that
+           asked for them, so a replay can feed them back whoever gave them. */
+        if (depth === 0 && g.answerLog) g.answerLog.length = 0;
         depth++;
         let err;
         try { err = fn(...args); } finally { depth--; }
@@ -207,6 +216,7 @@ const REC = (() => {
         const refused = (typeof err === 'string' && err) || (err && err.err);
         if (!refused && depth === 0) {
           const d = describe(name, args);
+          if (d && g.answerLog && g.answerLog.length) d.answers = g.answerLog.splice(0);
           if (d) tape.actions.push(Object.assign(d, { at: tape.actions.length, before }));
         }
         /* AUTO-SAVE WHEN THE BATTLE ENDS.
@@ -252,6 +262,7 @@ const REC = (() => {
   function stop() {
     if (!on) return tape;   // idempotent: autosave and the button can both land
     for (const name of Object.keys(orig || {})) g[name] = orig[name];
+    g.answerLog = null;
     on = false;
     if (tape) {
       tape.endedAt = new Date().toISOString();

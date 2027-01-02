@@ -1508,6 +1508,19 @@ class Game {
    * would square the cost for a distinction that the blob cannot really honour.
    */
   hasStealth(u) { return (u.def.abilities || []).some(x => /\bStealth\b/i.test(x.n)); }
+  /** 24.17 Hover: taking to the skies costs this unit nothing. Played with army rules in full. */
+  hovers(u) { return !!(this.rules && this.rules.full) && (u.def.abilities || []).some(x => /^Hover\b/i.test(x.n)); }
+  /** 24.24 Lone Operative: unless it is part of an attached unit, this unit is not visible to enemy
+      models further off than 12" (or the X" the ability names), and Indirect Fire cannot reach it
+      from further either. Returns that distance, or 0 when the ability does not apply. */
+  loneOperative(u) {
+    if (!(this.rules && this.rules.full) || (u.leaders && u.leaders.length) || u.merged) return 0;
+    for (const x of (u.def.abilities || [])) {
+      const m = /^Lone Operative(?:\s+(\d+))?/i.exec(x.n || '');
+      if (m) return m[1] ? +m[1] : 12;
+    }
+    return 0;
+  }
   hasCover(shooter, target) {
     // Stealth (24.33) confers the benefit of cover outright
     if (this.hasStealth(target)) return true;
@@ -1947,8 +1960,14 @@ class Game {
        to the active player only, so the whole CP economy ran at half rate: over
        ten turns each side finished on 5 CP instead of 10, which halves how often
        anything that costs CP can happen. */
-    this.cp[0] += 1;
-    this.cp[1] += 1;
+    /* 08.01 to 08.04, in the order printed: rules for the start of the phase, then Core CP, then
+       battle-shock, then the abilities used "in your Command phase". The engine gained CP first
+       and ran every army rule before battle-shock, which let a model returned in the Command
+       phase lift its unit over half strength before the test it should have taken. The printed
+       order is played at the second level of army rules; below it the old order stands, so
+       earlier runs replay. */
+    const printed = !!(this.rules && this.rules.full);
+    if (!printed) { this.cp[0] += 1; this.cp[1] += 1; }
     this.killsThisTurn[p] = 0;
     this.killLog[p] = [];
     this.objectives.forEach(o => { o.prevHeld = o.held; o.heldAtStart = o.held; });
@@ -1972,8 +1991,10 @@ class Game {
     // units of the inactive player may still fight, so clear their fight flag too
     this.units.filter(u => u.owner !== p).forEach(u => { u.fought = false; });
     this.say('sys', `— Battle Round ${this.round}: <b>${this.armyNames[p]}</b>'s turn — both players +1 CP (08.02)`);
-    if (this.rules) ARMY_RULES.startTurn(this, p);           // "at the start of your Command phase"
-    this.battleShockTests(p);
+    if (this.rules) ARMY_RULES.startTurn(this, p);           // 08.01 "at the start of your Command phase"
+    if (printed) { this.cp[0] += 1; this.cp[1] += 1; }       // 08.02
+    this.battleShockTests(p);                                // 08.03
+    if (printed) ARMY_RULES.commandAbilities(this, p);       // 08.04 "in your Command phase"
   }
 
   /**
@@ -2417,12 +2438,23 @@ class Game {
     }
   }
 
+  /* ---------------- an army's own actions ----------------
+     Two things a player does with an army rule are not part of any engine call: riling units up
+     (Orks) and entering a ka'tah before a move (Custodes). They go through the engine so that the
+     recorder sees them, and a tape of the battle replays them. */
+  armyRile(unit, kind, targets) {
+    if (!this.rules || !unit) return 'army rules are off';
+    const r = ARMY_RULES.rilers(this, unit.owner).find(x => x.unit === unit && x.kind === kind);
+    return r ? ARMY_RULES.rile(this, r, targets || []) : 'that ability cannot be used now';
+  }
+  armyKatah(unit, id) { return (this.rules && unit) ? ARMY_RULES.useKatah(this, unit, id) : 'army rules are off'; }
+
   /* ---------------- movement ---------------- */
   moveAllowance(u) {
     let m = u.def.m;
     if (this.rules) m += ARMY_RULES.moveBonus(this, u);
     if (u.moveMode === 'advance') m += u.advanceRoll;
-    if (u.skies) m = Math.max(0, m - Game.SKIES_COST);      // 21.03
+    if (u.skies && !this.hovers(u)) m = Math.max(0, m - Game.SKIES_COST);      // 21.03, 24.17
     return m;
   }
 
@@ -2491,7 +2523,7 @@ class Game {
     let allowance = u.def.m + (this.rules ? ARMY_RULES.moveBonus(this, u) : 0), roll = 0;
     if (mode === 'advance') { roll = u.advanceRoll || this.rollAdvance(u); allowance += roll; }
     // 21.03 — taking to the skies costs 2" off whatever the maximum would be
-    if (u.skies) allowance = Math.max(0, allowance - Game.SKIES_COST);
+    if (u.skies && !this.hovers(u)) allowance = Math.max(0, allowance - Game.SKIES_COST);
 
     /* 13.06 MOVING VERTICALLY — "add the distance moved vertically up, and the
        distance moved vertically down, to any other distance that model has moved
@@ -2568,7 +2600,15 @@ class Game {
     return null;
   }
 
-  remainStationary(u) { u.moveMode = 'stationary'; u.movedDist = 0; this.say('p' + u.owner, `<b>${u.name}</b> Remains Stationary.`); }
+  /* 09.02 — a move type is selected and then resolved. A unit whose advance roll has been made
+     selected an advance; if it then goes nowhere it has still advanced (09.06: no charge, no
+     action, Assault weapons only), and is not a unit that remained stationary (09.04). */
+  remainStationary(u) {
+    u.movedDist = 0;
+    if (u.advanceRoll) { u.moveMode = 'advance'; this.say('p' + u.owner, `<b>${u.name}</b> advanced and did not move.`); return; }
+    u.moveMode = 'stationary';
+    this.say('p' + u.owner, `<b>${u.name}</b> Remains Stationary.`);
+  }
 
   /* ---------------- formations (F2) ---------------- */
 
@@ -2714,6 +2754,8 @@ class Game {
     return this.units.filter(tg => {
       if (tg.owner === u.owner || tg.dead || !tg.deployed) return false;
       if (this.gap(u, tg) > w.rng) return false;
+      const lone = this.loneOperative(tg);                    // 24.24
+      if (lone && this.gap(u, tg) > lone) return false;
       const engagedWithUs = this.gap(u, tg) <= ENGAGEMENT_RANGE;
 
       if (t === 'close-quarters') {
@@ -5380,4 +5422,23 @@ class Game {
     g.undoStack = [];
     return g;
   }
+}
+
+/* A.08 — "When a model is destroyed, first resolve any rules that are triggered when it is
+   destroyed, then it is removed... if the model was destroyed as the result of an attack... those
+   rules are only resolved and that model is only removed after the attacking unit's attacks have
+   been resolved." So a Deadly Demise roll waits for the end of the attack sequence that caused it.
+   resolveMelee resolves each weapon through resolveAttacks; the count of open sequences tells the
+   army-rules module when the outermost one has closed. */
+for (const name of ['resolveAttacks', 'resolveMelee']) {
+  const inner = Game.prototype[name];
+  if (typeof inner !== 'function') continue;
+  Game.prototype[name] = function (...args) {
+    this._attacking = (this._attacking || 0) + 1;
+    try { return inner.apply(this, args); }
+    finally {
+      this._attacking--;
+      if (!this._attacking && this.rules && typeof ARMY_RULES !== 'undefined') ARMY_RULES.flushDestroyed(this);
+    }
+  };
 }
