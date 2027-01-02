@@ -3214,3 +3214,46 @@ found the advance bug: the replay came back 2 Command points richer, because a s
 for on an advance that was then refused never happened again.
 
 51 fast suites pass.
+
+### Moving the way a person moves
+
+The replay test above found one fault by noticing a refused engine call. So the next step was to
+count them. `tools/matchup.js --refusals` now reports what the AI asked the engine to do and was
+refused, and how many units it meant to move and left standing. Twelve games each of two matchups,
+full rules:
+
+| A game, both sides | Before | After |
+|---|---|---|
+| Units the AI meant to move | 52 | 46 to 53 |
+| First choice of spot refused | 3.8 to 6.8 | 0.6 to 1.6 |
+| Left standing because of it | 3.8 to 6.8 (all of them) | 0.1 to 0.3 |
+| Moves refused for dense terrain in the way | 17 to 29 | under 1 |
+
+Every one of those refusals was a unit that stood still for a turn when it had somewhere to go,
+roughly one move in ten. Four changes:
+
+- **A move may bend (03).** The engine took a move as one straight line and refused it if dense
+  terrain lay across the line, so nothing ever went round a ruin in one move. `tryMove` now takes
+  the corners of a path (`via`); every segment is checked as the straight line was and every inch
+  is counted. The recorder already wrote a move's options to the tape, so bent moves replay; the
+  copy of the replay step in `tests/recrun.js` had drifted and did not pass them, which is fixed.
+- **The AI goes round.** When the straight path is refused for dense terrain it tries one bend on
+  either side and takes the one that ends nearest the spot it wanted, stopping short if the way
+  round is longer than the move.
+- **The AI has a second choice.** If the spot is refused for any other reason it tries its next
+  best spots in order, up to ten, before standing still.
+- **The AI falls back to its best spot.** It took the first candidate the engine would accept, in
+  the order the list happens to be built: due east at full stretch, if that was legal.
+
+And one rule the engine now enforces (09.02): a unit that has rolled to advance makes an advance
+move, not a normal one. The learning environment (`js/env.js`) offered both after the roll, so a
+policy could look at the die and then decide whether it had advanced. It offers the advance only.
+
+`tests/moverun.js` (14 assertions): the bent move in the engine, inch-counted, and the AI getting
+round a wall every time in six set-ups. `tests/recrun.js` needed a new seed for its overrun, as it
+does whenever the AI moves differently; the note in that file has the history. 52 fast suites pass.
+
+**On the numbers.** Both sides now move properly, and results have shifted with it: in the twelve
+games used for the table, Chop against the Orks went from 10-1 to 6-6. Twelve games is not a
+measurement, and no win rate in this ledger from before today should be compared with one after.
+The full table will be re-run when the sequence work stops changing the game.

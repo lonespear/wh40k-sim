@@ -66,7 +66,9 @@ const pct = x => (100 * x).toFixed(0).padStart(3) + '%';
 const mean = xs => xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : 0;
 
 const RULES = (typeof ARMY_RULES !== 'undefined') ? ARMY_RULES : (() => { try { return require('../js/armyrules.js'); } catch (e) { return null; } })();
-const WATCH = [];
+const WATCH = [], REFUSED = {}, STUCK = { moves: 0, stuck: 0, second: 0 };
+const REFUSABLE = ['tryMove', 'resolveAttacks', 'rollCharge', 'commitCharge', 'resolveMelee', 'useStratagem', 'startAction', 'ingress',
+                   'deployUnit', 'pileIn', 'consolidate', 'overrunPileIn', 'embark', 'disembark', 'takeToTheSkies', 'declareMobile', 'armyRile', 'armyKatah'];
 const USED = [{}, {}], DEMISE = { rolls: 0, blasts: 0 };
 function play(aKey, bKey) {
   const a = pack.armies[aKey], b = pack.armies[bKey];
@@ -120,7 +122,20 @@ function play(aKey, bKey) {
           return np();
         };
       }
+      /* --refusals: what the AI asked the engine to do and was refused. Each is a thing a person
+         at the table would not have tried, and a refusal the AI does not recover from is a unit
+         that stood still, did not shoot or did not charge. */
+      if (A.refusals) for (const name of REFUSABLE) {
+        const inner = g[name];
+        if (typeof inner !== 'function') continue;
+        g[name] = function (...args) {
+          const r = inner.apply(g, args), msg = (typeof r === 'string' && r) || (r && r.err);
+          if (msg) { const k = name + ': ' + String(msg).replace(/<[^>]+>/g, '').replace(/[\d.]+/g, 'N').slice(0, 70); REFUSED[k] = (REFUSED[k] || 0) + 1; }
+          return r;
+        };
+      }
       AI.playGame(g, { sides: [0, 1] });
+      if (g.aiStats) { STUCK.moves += g.aiStats.moves; STUCK.stuck += g.aiStats.stuck; STUCK.second += g.aiStats.second; STUCK.bent = (STUCK.bent || 0) + (g.aiStats.bent || 0); }
       for (const w of watched) WATCH.push({ died: w.dead ? (w._seen || 1) : null, charged: w._charged == null ? null : w._charged, gap: w._gap || {}, tried: w._tried || 0 });
       if (!g.gameOver) { err++; errs['not finished'] = (errs['not finished'] || 0) + 1; continue; }
       const va = g.vp[seatA], vb = g.vp[1 - seatA];
@@ -158,6 +173,14 @@ function play(aKey, bKey) {
     }
     console.log(`        charge rolls made: ${(WATCH.reduce((t, w) => t + w.tried, 0) / WATCH.length).toFixed(2)} a game`);
     WATCH.length = 0;
+  }
+  if (A.refusals && STUCK.moves) console.log(`      units the AI meant to move: ${(STUCK.moves / Math.max(1, n)).toFixed(1)} a game; first choice of spot refused: ${(STUCK.second / Math.max(1, n)).toFixed(2)}; went round a corner: ${((STUCK.bent || 0) / Math.max(1, n)).toFixed(2)}; left standing because every spot was: ${(STUCK.stuck / Math.max(1, n)).toFixed(2)}`);
+  STUCK.moves = STUCK.stuck = STUCK.second = STUCK.bent = 0;
+  if (A.refusals) {
+    const rows = Object.entries(REFUSED).sort((x, y) => y[1] - x[1]);
+    console.log(`      refused by the engine, a game: ${(rows.reduce((t, r) => t + r[1], 0) / Math.max(1, n)).toFixed(1)}`);
+    for (const [k, c] of rows.slice(0, +A.refusals > 1 ? +A.refusals : 12)) console.log(`        ${(c / Math.max(1, n)).toFixed(2)}  ${k}`);
+    for (const k in REFUSED) delete REFUSED[k];
   }
   if (DEMISE.rolls) console.log(`      Deadly Demise: ${(DEMISE.rolls / Math.max(1, n)).toFixed(2)} rolls and ${(DEMISE.blasts / Math.max(1, n)).toFixed(2)} blasts a game`);
   return { a: aKey, b: bKey, win, loss, draw, err, dVP: mean(dVP), ci, games: rows, used: [USED[0], USED[1]], demise: Object.assign({}, DEMISE) };

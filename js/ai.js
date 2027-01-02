@@ -1558,8 +1558,13 @@ const AI = (() => {
         const inc = foes.reduce((s, e) => s + damage(g, e, u, g.meleeLoadout(e, null), true), 0);
         const free = RULES_ON(g) && ARMY_RULES.shootAfterFallBack(g, u) && !fights(g, u) && reach(u) > 12;
         if (free || (out * 1.15 < inc && !u.def.kw.includes('VEHICLE'))) {
+          /* Falling back, the AI took the first spot the engine would accept, in the order the
+             candidates happen to be listed: due east, at full stretch, if that was legal. A person
+             falls back to the best place open to them. Same spots, best first. */
           let done = false;
-          for (const c of candidates(g, u, 'normal')) {
+          const spots = candidates(g, u, 'normal').filter(c => !g.canStandAt(u, c.x, c.y))
+            .map(c => ({ c, s: posScore(g, u, c.x, c.y, T, p) })).sort((a, b) => b.s - a.s);
+          for (const { c } of spots) {
             if (!g.tryMove(u, c.x, c.y, 'fallback')) { done = true; break; }
           }
           if (!done) g.remainStationary(u);
@@ -1570,12 +1575,15 @@ const AI = (() => {
       calistusNow(g, u);
       const stay = posScore(g, u, u.x, u.y, T, p);
       let best = { s: stay, x: u.x, y: u.y, mode: 'stationary' };
+      // every spot that beats standing still, kept so that a refused first choice has a second
+      const ranked = { normal: [], advance: [] };
 
       for (const c of candidates(g, u, 'normal')) {
         if (g.canStandAt(u, c.x, c.y)) continue;
         // 03.01 — do not score a destination the engine will refuse the path to
         if (g.pathCrossesEnemy(u, u.x, u.y, c.x, c.y, { mode: 'normal' })) continue;
         const s = posScore(g, u, c.x, c.y, T, p);
+        if (s > stay) ranked.normal.push({ s, x: c.x, y: c.y });
         if (s > best.s) best = { s, x: c.x, y: c.y, mode: 'normal' };
       }
 
@@ -1590,6 +1598,7 @@ const AI = (() => {
           if (g.canStandAt(u, c.x, c.y)) continue;
           if (g.pathCrossesEnemy(u, u.x, u.y, c.x, c.y, { mode: 'advance' })) continue;
           const s = posScore(g, u, c.x, c.y, T, p) * (freeAdvance ? 1 : 0.85);
+          if (s > stay) ranked.advance.push({ s, x: c.x, y: c.y });
           if (s > best.s + (freeAdvance ? 0.25 : 1)) best = { s, x: c.x, y: c.y, mode: 'advance' };
         }
       }
@@ -1623,22 +1632,69 @@ const AI = (() => {
           best.y = u.y + (best.y - u.y) * f;
         }
       }
-      let refused = g.tryMove(u, best.x, best.y, best.mode);
       /* The spot was chosen before the advance roll, for an average roll. A person rolls and then
          moves as far toward it as the dice allow; the AI used to find the spot out of reach and
          stand still, having advanced nowhere. Pull the destination back down the same line. */
-      if (refused && best.mode === 'advance' && u.advanceRoll) {
+      /* 03 — a move need not be a straight line. When dense terrain lies across the straight path
+         a person goes round it, counting every inch: one bend, on whichever side gets the unit
+         nearest the spot it wanted, stopping short if the way round is longer than the move. */
+      const bend = (c, mode) => {
         const bonus = RULES_ON(g) ? ARMY_RULES.moveBonus(g, u) : 0;
-        const allow = Math.max(0, u.def.m + bonus + u.advanceRoll - (u.skies ? 2 : 0) - (u.skies ? 0 : (u.z || 0)));
-        const d = Math.hypot(best.x - u.x, best.y - u.y) || 1;
-        for (const f of [1, 0.85, 0.7, 0.5, 0.3]) {
-          const k = Math.min(1, (allow * f - 0.01) / d);
-          if (k <= 0) break;
-          refused = g.tryMove(u, u.x + (best.x - u.x) * k, u.y + (best.y - u.y) * k, 'advance');
-          if (!refused) break;
+        const allow = Math.max(0, u.def.m + bonus + (mode === 'advance' ? (u.advanceRoll || 0) : 0) - (u.skies ? 2 : 0) - (u.skies ? 0 : (u.z || 0)));
+        const dx = c.x - u.x, dy = c.y - u.y, L = Math.hypot(dx, dy);
+        if (L < 1) return null;
+        const nx = -dy / L, ny = dx / L;
+        let pick = null;
+        for (const f of [0.5, 0.3, 0.7]) for (const k of [2.5, -2.5, 5, -5, 8, -8, 11, -11]) {
+          const v = { x: u.x + dx * f + nx * k, y: u.y + dy * f + ny * k };
+          if (v.x < 0.5 || v.y < 0.5 || v.x > g.w - 0.5 || v.y > g.h - 0.5) continue;
+          const l1 = Math.hypot(v.x - u.x, v.y - u.y), l2 = Math.hypot(c.x - v.x, c.y - v.y);
+          if (l1 >= allow - 0.5) continue;
+          if (g.pathCrossesDense(u, u.x, u.y, v.x, v.y) || g.pathCrossesEnemy(u, u.x, u.y, v.x, v.y, { mode })) continue;
+          let ex = c.x, ey = c.y, tot = l1 + l2;
+          if (tot > allow - 0.01) { const r = (allow - 0.01 - l1) / l2; ex = v.x + (c.x - v.x) * r; ey = v.y + (c.y - v.y) * r; tot = allow - 0.01; }
+          if (g.pathCrossesDense(u, v.x, v.y, ex, ey) || g.pathCrossesEnemy(u, v.x, v.y, ex, ey, { mode })) continue;
+          if (g.canStandAt(u, ex, ey)) continue;
+          const gain = L - Math.hypot(c.x - ex, c.y - ey);          // how much nearer the spot it ends
+          if (gain < 1) continue;
+          if (!pick || gain > pick.gain + 0.01 || (Math.abs(gain - pick.gain) <= 0.01 && tot < pick.tot)) pick = { via: [v], x: ex, y: ey, tot, gain };
         }
+        return pick;
+      };
+      const go = c => {
+        let no = g.tryMove(u, c.x, c.y, best.mode);
+        if (no && /dense terrain is in the way/.test(no) && !u.skies) {
+          const b = bend(c, best.mode);
+          if (b) {
+            no = g.tryMove(u, b.x, b.y, best.mode, { via: b.via });
+            if (!no) { const st = g.aiStats || (g.aiStats = { moves: 0, stuck: 0, second: 0 }); st.bent = (st.bent || 0) + 1; return no; }
+          }
+        }
+        if (no && best.mode === 'advance' && u.advanceRoll) {
+          const bonus = RULES_ON(g) ? ARMY_RULES.moveBonus(g, u) : 0;
+          const allow = Math.max(0, u.def.m + bonus + u.advanceRoll - (u.skies ? 2 : 0) - (u.skies ? 0 : (u.z || 0)));
+          const d = Math.hypot(c.x - u.x, c.y - u.y) || 1;
+          for (const f of [1, 0.85, 0.7, 0.5, 0.3]) {
+            const k = Math.min(1, (allow * f - 0.01) / d);
+            if (k <= 0) break;
+            no = g.tryMove(u, u.x + (c.x - u.x) * k, u.y + (c.y - u.y) * k, 'advance');
+            if (!no) break;
+          }
+        }
+        return no;
+      };
+      let refused = go(best);
+      const firstRefused = !!refused;
+      /* A person whose first choice of spot turns out not to be legal (a wall across the path, a
+         base that will not fit) picks the next best one. The AI stood the unit still. */
+      if (refused) {
+        const rest = ranked[best.mode].filter(c => c.x !== best.x || c.y !== best.y).sort((a, b) => b.s - a.s).slice(0, 10);
+        for (const c of rest) { refused = go(c); if (!refused) break; }
       }
-      if (refused) g.remainStationary(u);
+      const stats = g.aiStats || (g.aiStats = { moves: 0, stuck: 0, second: 0 });
+      stats.moves++;
+      if (firstRefused) stats.second++;
+      if (refused) { stats.stuck++; g.remainStationary(u); }
     }
   }
 

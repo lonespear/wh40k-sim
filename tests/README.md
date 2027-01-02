@@ -201,6 +201,9 @@ pinned properly, in `strat_body.js`, and was checked to fail against the pre-fix
                                 #   Space Marine doctrines and a detachment's single re-roll;
                                 #   the AI's choices are legal; a game that was not asked for
                                 #   army rules plays none; one that was saves, loads and replays
+    node tests/moverun.js       # a move made the way a person makes it: round dense terrain with every inch
+                                #   counted, a rolled advance is an advance, and an AI that takes its next
+                                #   best spot or goes round a wall instead of standing still
     node tests/taperun.js       # a recorded battle with army rules replays exactly, whoever answered the
                                 #   army's choices: the answers ride on the tape, and riling and ka'tahs
                                 #   are recorded actions

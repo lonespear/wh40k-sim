@@ -223,7 +223,10 @@ const ENV = (() => {
           continue;
         }
         // the scripted opponent's own candidate set, so both see one choice set
-        const modes = ['normal'];
+        /* 09.02 — and once the roll is made the move type is chosen: the unit advances. Normal
+           moves were still offered after the roll, which let a policy look at the die and then
+           decide whether it had advanced. */
+        const modes = u.advanceRoll ? [] : ['normal'];
         /* Advance is a TWO-STEP decision, because the D6 is rolled before the
            move is committed and the engine enforces the real roll. Enumerating
            advance candidates against an assumed roll produced actions the mask

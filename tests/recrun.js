@@ -63,8 +63,12 @@ const mk = f => ({ name: f, faction: f,
    A third time, 2026-12-31: datasheet abilities are now read off their wording and
    applied (FX in js/engine.js), so built-in datasheets with a re-roll or a modifier
    roll different dice, and seed 3025 no longer produces an overrun. Seed 3027 is the
-   next one after it that does, with every other assertion here still passing. */
-const CFG = { seed: 3027, missionId: 'linchpin', deployId: 'crucible', layoutId: 'l4' };
+   next one after it that does, with every other assertion here still passing.
+
+   A fourth, 2027-01-02: the AI now completes an advance after its roll, takes its next-best
+   spot when the first is refused, goes round dense terrain and falls back to the best legal
+   place, so units are where they were not. Seed 3030 has two overruns and ten stratagems. */
+const CFG = { seed: 3030, missionId: 'linchpin', deployId: 'crucible', layoutId: 'l4' };
 
 function recordGame() {
   const g = new Game({ size: 2000, rounds: 5, seed: CFG.seed,
@@ -90,7 +94,7 @@ const stripTimes = t => JSON.stringify(Object.assign({}, t, { startedAt: 0, ende
 function apply(g, a) {
   const by = id => g.units.find(u => u.uid === id);
   switch (a.kind) {
-    case 'move':       return g.tryMove(by(a.uid), a.x, a.y, a.mode);
+    case 'move':       return g.tryMove(by(a.uid), a.x, a.y, a.mode, a.opts || {});
     case 'stay':       return g.remainStationary(by(a.uid));
     case 'deploy':     return g.deployUnit(by(a.uid), a.x, a.y);
     case 'shoot': {

@@ -2502,6 +2502,8 @@ class Game {
        aircraft is not required to fall back, but it is allowed to. */
     const pinned = this.engagedWith(u).some(o => !this.isAircraft(o));
     if ((mode === 'normal' || mode === 'advance') && pinned) return 'engaged — you must Fall Back';
+    // 09.02 — the move type is selected before the roll; a unit that has rolled to advance advances
+    if (mode === 'normal' && u.advanceRoll) return 'this unit has rolled to advance — it makes an advance move (09.06)';
     if (mode === 'fallback' && !engagedBefore) return 'only an engaged unit can Fall Back';
 
     /* 09.07 BEFORE MOVING — pick the fall-back mode. Ordered Retreat is open
@@ -2545,20 +2547,31 @@ class Game {
       toZ = deck;
     }
     const vertical = u.skies ? 0 : Math.abs(toZ - (u.z || 0));
-    const d = dist(u, { x, y }) + vertical;
+    /* 03 — a move need not be a straight line: models go round things, and every inch of the way
+       round is counted. `opts.via` is the corners of the path, in order; without it the move is
+       the straight line it always was. */
+    const via = Array.isArray(opts.via) ? opts.via.filter(v => v && isFinite(v.x) && isFinite(v.y)).slice(0, 4) : [];
+    for (const v of via) if (v.x < 0 || v.y < 0 || v.x > this.w || v.y > this.h) return 'off the battlefield';
+    const path = [{ x: u.x, y: u.y }].concat(via, [{ x, y }]);
+    let flat = 0;
+    for (let i = 1; i < path.length; i++) flat += dist(path[i - 1], path[i]);
+    const d = flat + vertical;
     if (d > allowance + 0.001)
       return `too far — ${d.toFixed(1)}" of ${allowance}"` +
              (vertical ? ` (including ${vertical.toFixed(1)}" climbed)` : '');
 
     const err = this.canStandAt(u, x, y);
     if (err) return err;
-    if (this.pathCrossesDense(u, u.x, u.y, x, y))
-      return 'dense terrain is in the way — this unit must move around it';
-    // 03.01 — and a base cannot be moved THROUGH an enemy model, which is what
-    // makes a screen a screen. A Desperate Escape is the exception (09.07).
-    if (this.pathCrossesEnemy(u, u.x, u.y, x, y,
-                             { throughModels: escape === 'desperate', mode }))
-      return 'an enemy unit is in the way — this unit cannot move through it (03.01)';
+    for (let i = 1; i < path.length; i++) {
+      const a = path[i - 1], b = path[i];
+      if (this.pathCrossesDense(u, a.x, a.y, b.x, b.y))
+        return 'dense terrain is in the way — this unit must move around it';
+      // 03.01 — and a base cannot be moved THROUGH an enemy model, which is what
+      // makes a screen a screen. A Desperate Escape is the exception (09.07).
+      if (this.pathCrossesEnemy(u, a.x, a.y, b.x, b.y,
+                               { throughModels: escape === 'desperate', mode }))
+        return 'an enemy unit is in the way — this unit cannot move through it (03.01)';
+    }
 
     /* 09.07 — the hazard rolls are made BEFORE moving, so a unit can be wiped
        out by its own retreat and never move at all. Rolled after the
@@ -2591,6 +2604,7 @@ class Game {
     const tag = { normal: 'moves', advance: 'Advances', fallback: 'Falls Back', stationary: 'holds position' }[mode];
     this.say('p' + u.owner, `<b>${u.name}</b> ${tag} ${d.toFixed(1)}"` +
       (u.skies ? ' <span class="dice">(in the skies)</span>' : '') +
+      (via.length ? ' <span class="dice">(round a corner)</span>' : '') +
       (roll ? ` <span class="dice">(Advance D6=${roll})</span>` : ''));
     // 09.07 AFTER MOVING — a steady unit that chose Desperate Escape tests nerve
     if (escape === 'desperate' && !wasShocked) this.battleShockRoll(u);
