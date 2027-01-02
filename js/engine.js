@@ -2485,7 +2485,10 @@ class Game {
       }
     }
 
-    let allowance = u.def.m, roll = 0;
+    /* A rule's bonus to Move counts here as it does in moveAllowance(). It did not: the check read
+       the printed Move alone, so a unit given 2" by its army rule was refused the last 2" of every
+       move, and a driver that planned with the bonus had its best destination turned down. */
+    let allowance = u.def.m + (this.rules ? ARMY_RULES.moveBonus(this, u) : 0), roll = 0;
     if (mode === 'advance') { roll = u.advanceRoll || this.rollAdvance(u); allowance += roll; }
     // 21.03 — taking to the skies costs 2" off whatever the maximum would be
     if (u.skies) allowance = Math.max(0, allowance - Game.SKIES_COST);

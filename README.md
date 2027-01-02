@@ -156,6 +156,7 @@ node tools/matchup.js --a chop --games 60 --sight models --rules written   # eac
 node tools/matchup.js --a chop --games 60 --sight models --rules written --slate dec2026   # and the core rules at the 9 December 2026 update
 node tools/matchup.js --a chop --b custodes_bikes --games 60 --boards pairing           # on the three cards that pairing is dealt, not every card
 node tools/matchup.js --a chop --games 60 --rules full                                  # and each detachment's own stratagems, datasheet choices and Deadly Demise (node tools/fx_report.js says which)
+node tools/matchup.js --a chop --b iron_hands_gunline --games 60 --rules full --watch Juggernaut   # follow one unit: when it charged, when it died, where its moves left it
 python3 tools/ec_layouts.py --from path/to/polygon-layouts.json                        # build data/missions/layouts.json from a later set of cards
 node tools/duel.js --games 600 --heur missionAware             # H1
 node tools/duel.js --games 600 --heur focusFire                # H2

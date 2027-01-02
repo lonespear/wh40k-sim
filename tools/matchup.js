@@ -66,6 +66,7 @@ const pct = x => (100 * x).toFixed(0).padStart(3) + '%';
 const mean = xs => xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : 0;
 
 const RULES = (typeof ARMY_RULES !== 'undefined') ? ARMY_RULES : (() => { try { return require('../js/armyrules.js'); } catch (e) { return null; } })();
+const WATCH = [];
 const USED = [{}, {}], DEMISE = { rolls: 0, blasts: 0 };
 function play(aKey, bKey) {
   const a = pack.armies[aKey], b = pack.armies[bKey];
@@ -101,7 +102,26 @@ function play(aKey, bKey) {
         primary: pp
       });
       AI.deployAll(g);
+      /* --watch NAME: follow army A's unit of that name, or the unit a leader of that name leads,
+         through each game: the battle round it first charged in and the one it was destroyed in. */
+      const watched = A.watch ? g.units.filter(u => u.owner === seatA && !u.merged &&
+        (String(u.name).includes(A.watch) || (u.leaders || []).some(l => String(l.name).includes(A.watch)))) : [];
+      if (watched.length) {
+        const np = g.nextPhase.bind(g);
+        g.nextPhase = function () {
+          for (const w of watched) if (!w.dead) {
+            w._seen = g.round; if (w.charged && w._charged == null) w._charged = g.round;
+            if (g.activePlayer === seatA && g.phase === 'movement' && g.round <= 3) {      // where its move left it
+              const foes = g.units.filter(e => e.owner !== seatA && !e.dead && e.deployed && !e.embarkedIn && !e.merged);
+              (w._gap = w._gap || {})[g.round] = w.embarkedIn ? 'in' : Math.min(...foes.map(e => g.gap(w, e)), 99);
+            }
+            if (g.activePlayer === seatA && g.phase === 'charge' && w.chargeAttempted) w._tried = (w._tried || 0) + 1;
+          }
+          return np();
+        };
+      }
       AI.playGame(g, { sides: [0, 1] });
+      for (const w of watched) WATCH.push({ died: w.dead ? (w._seen || 1) : null, charged: w._charged == null ? null : w._charged, gap: w._gap || {}, tried: w._tried || 0 });
       if (!g.gameOver) { err++; errs['not finished'] = (errs['not finished'] || 0) + 1; continue; }
       const va = g.vp[seatA], vb = g.vp[1 - seatA];
       if (g.rules) {                                   // what each side spent its Command points on
@@ -127,6 +147,17 @@ function play(aKey, bKey) {
   if (Object.keys(USED[0]).length || Object.keys(USED[1]).length) {
     console.log(`      own stratagems a game, ${a.name}: ${per(USED[0]) || 'none'}`);
     console.log(`      own stratagems a game, ${b.name}: ${per(USED[1]) || 'none'}`);
+  }
+  if (WATCH.length) {
+    const died = WATCH.filter(w => w.died != null), ch = WATCH.filter(w => w.charged != null), by = r => died.filter(w => w.died === r).length;
+    console.log(`      ${A.watch}: destroyed in ${died.length} of ${WATCH.length} games (round 1: ${by(1)}, 2: ${by(2)}, 3: ${by(3)}, 4: ${by(4)}, 5: ${by(5)}), mean round ${died.length ? mean(died.map(w => w.died)).toFixed(2) : '-'}; ` +
+                `charged in ${ch.length} games, first in round ${ch.length ? mean(ch.map(w => w.charged)).toFixed(2) : '-'} on average`);
+    for (const r of [1, 2, 3]) {
+      const on = WATCH.filter(w => typeof w.gap[r] === 'number'), inside = WATCH.filter(w => w.gap[r] === 'in').length;
+      console.log(`        after its move in round ${r}: ${inside} games still embarked; on foot in ${on.length}, ${on.length ? mean(on.map(w => w.gap[r])).toFixed(1) : '-'}" from the nearest enemy on average, within 12" in ${on.filter(w => w.gap[r] <= 12).length}`);
+    }
+    console.log(`        charge rolls made: ${(WATCH.reduce((t, w) => t + w.tried, 0) / WATCH.length).toFixed(2)} a game`);
+    WATCH.length = 0;
   }
   if (DEMISE.rolls) console.log(`      Deadly Demise: ${(DEMISE.rolls / Math.max(1, n)).toFixed(2)} rolls and ${(DEMISE.blasts / Math.max(1, n)).toFixed(2)} blasts a game`);
   return { a: aKey, b: bKey, win, loss, draw, err, dVP: mean(dVP), ci, games: rows, used: [USED[0], USED[1]], demise: Object.assign({}, DEMISE) };

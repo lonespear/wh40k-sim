@@ -321,6 +321,9 @@ console.log('== a lord who brings his own back; a champion who kills his own, an
   const g = game([ZERK, RIDER, ZERK2], [FOE], { leads: { 1: 0 } });
   const h = g.units.find(u => u.owner === 0 && !u.merged && u.leaders && u.leaders.length), z2 = unit(g, 'More Zerks', 0);
   ok(R.moveBonus(g, h) === 4 && R.moveBonus(g, z2) === 0, 'Aggressive Advance: a unit of Move 6 led by the rider moves 10", and only that unit');
+  put(h, 10, 20); put(z2, 10, 34); put(unit(g, 'Foe', 1), 50, 40); at(g, 0, 'movement', 2);
+  ok(typeof g.tryMove(z2, 17, 34, 'normal') === 'string', 'the engine refuses a 7" move to a unit of Move 6');
+  ok(g.tryMove(h, 19.5, 20, 'normal') === null, 'and allows the led unit 9.5": the bonus counts in the move itself');
   const kg = Game.ensureGroups(h).find(x => x.fromLeader);
   g.cp[0] = 0; g.applyDamage(h, [99], 0, kg);
   ok(R.moveBonus(g, h) === 0, 'until the rider falls');

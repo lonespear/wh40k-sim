@@ -3118,3 +3118,49 @@ the same weakness the ledger already records for the Custodes bikes. The number 
 At this commit, each matchup on its own three December cards, 60 games: Iron Hands 51-9 (85%),
 Custodes 59-1 (98%), Knights 30-29-1 (51%), Orks 37-22-1 (63%), the World Eaters mirror 35-23-2
 (60%).
+
+### Correction: it was an engine bug, and the guess above was wrong
+
+The entry above said a faster unit made the result worse and guessed that the squad was running
+out ahead of its support. I followed the squad through the games to check (`tools/matchup.js
+--watch NAME` is new: it follows one unit and prints the round it first charged, the round it
+died, where each of its first three moves left it, and how many charge rolls it made). The guess
+was wrong in every particular.
+
+| Chop v Iron Hands, 60 games, the Juggernaut lord's squad | Rule off | Rule on, as committed above | Rule on, fixed |
+|---|---|---|---|
+| Distance to the nearest enemy after its round-1 move | 9.0" | 12.8" | 7.4" |
+| Within 12" of an enemy after that move | 43 games | 20 | 48 |
+| Games in which it charged at all | 51 | 30 | 57 |
+| Games in which it was destroyed | 21 | 14 | 33 |
+
+With 2" more Move the squad ended its move nearly 4" *further* from the enemy and charged in barely
+half the games. The cause: `tryMove` in `js/engine.js` checked a move against the printed Move
+alone. `moveAllowance()` and the AI's candidate destinations both added the rule's bonus. So the
+AI's full-length destinations were refused as too far and it fell back to a shorter one, or stood
+still. **This has been wrong for every Move bonus since army rules went in**: the Knights' Eager
+for the Challenge and the Custodes' Calistus stance, at the first level too. It is fixed, and
+`tests/detstratrun.js` (83 assertions) now makes the engine itself accept the longer move.
+
+What the fix does to the numbers, same seeds, the four lists that are not the mirror:
+
+| | Chop wins | Paired |
+|---|---|---|
+| First level (`--rules written`), before the fix | 167 of 240, 70% [64, 76] | |
+| First level, fixed | 164 of 240, 68% [62, 74] | opponents +0.4 VP [-1.2, +2.0]; 208 of 240 games identical |
+| Second level (`--rules full`), fixed | 196 of 240, 82% [76, 86] | opponents -10.7 VP [-14.6, -6.7] against the row above |
+
+- At the first level almost nothing moved. The Custodes list gained a little from being able to
+  use its own stance (55-4-1 became 52-7-1). **Earlier first-level numbers in this ledger no
+  longer reproduce exactly** wherever a unit had a Move bonus; 32 of these 240 games differ.
+- With the fix, Aggressive Advance is worth what a rule should be worth: against the run with it
+  off the opponents' margin is 1.7 VP lower [-5.3, +1.8], which is nothing measurable.
+- At this commit, each matchup on its own three December cards: Iron Hands 56-4 (93%), Custodes
+  60-0, Knights 34-26 (57%), Orks 46-14 (77%), the World Eaters mirror 34-26 (57%).
+
+**What to take from it.** The two numbers are 68% with each army's army and detachment rules only,
+and 82% with everything built. The gap is mostly Chop's own datasheet rules and stratagems, and it
+is an upper reading for the reason already given: Chop has 28 rules played and 2 waiting, the
+other four lists have 4 to 15 waiting. And a result that says a rule made a list worse should be
+traced before it is explained. This one was explained first, in the ledger and in the crib sheet,
+and the explanation was a story.
