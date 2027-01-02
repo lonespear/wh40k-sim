@@ -3279,3 +3279,20 @@ The full table will be re-run when the sequence work stops changing the game.
   turn now goes first.
 
 53 fast suites pass.
+
+### Every weapon gets a target; one word for the whole game
+
+- **10.02: a weapon that could not reach the unit's chosen target was not fired.** The AI picked
+  one target for a unit and shot whatever could reach it; a squad whose heavy weapon chose
+  something 30" away did nothing with its rifles while another enemy stood in front of it. Each
+  such weapon now takes the best target it can reach, and all the targets are chosen before any
+  dice are rolled. In twenty-four games it happened 0.5 to 3.3 times a game. Weapons that can
+  reach the chosen target still all fire at it: moving a gun off a target it can reach because a
+  better one exists is a choice about play, left for the tuning to come.
+- **`--preset tabletop`** on `tools/matchup.js` is sight between models, army rules in full and
+  the December update in one word. **The game screen now starts with all three ticked**; a
+  browser that has already stored a choice keeps it.
+- Checked in the real page at the new defaults: a whole game to the end in 51 seconds, no page
+  errors.
+
+53 fast suites pass.

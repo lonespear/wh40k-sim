@@ -230,6 +230,8 @@ Two switches change what you watch. Both are off until you tick them, and both a
   on a unit in a phase (15.01). World Eaters have all nine of theirs and most of their datasheet
   rules; the Knights, Space Marines, Custodes and Orks lists have between four and
   six each. `node tools/fx_report.js` says which, and the ledger what the rest would change.
+  All three tick boxes (sight between models, army rules, December 2026 rules) start ticked:
+  that is the game as the engine best knows how to play it. Untick one to play without it.
   **Ask me for** (next to the tick box) puts you in front of one side's choices, or both: a
   stratagem or an ability becomes an OK / Cancel box, a list (which Blessings, which enemy unit)
   becomes a numbered prompt, and each says what the AI would have done. Leave it on "neither side"

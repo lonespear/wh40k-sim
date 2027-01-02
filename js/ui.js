@@ -3442,12 +3442,12 @@ function aiAuto(on) {
   }
   const sight = $('#tog-sight');
   if (sight) {
-    sight.checked = !!LS.get('wh40k.sightModels', false);
+    sight.checked = !!LS.get('wh40k.sightModels', true);
     sight.onchange = e => LS.set('wh40k.sightModels', !!e.target.checked);
   }
   const rules = $('#tog-rules');
   if (rules) {
-    rules.checked = !!LS.get('wh40k.armyRules', false);
+    rules.checked = !!LS.get('wh40k.armyRules', true);
     rules.onchange = e => LS.set('wh40k.armyRules', !!e.target.checked);
   }
   const askMe = $('#sel-askme');
@@ -3457,7 +3457,7 @@ function aiAuto(on) {
   }
   const slate = $('#tog-slate');
   if (slate) {
-    slate.checked = !!LS.get('wh40k.slateDec2026', false);
+    slate.checked = !!LS.get('wh40k.slateDec2026', true);
     slate.onchange = e => LS.set('wh40k.slateDec2026', !!e.target.checked);
   }
 }

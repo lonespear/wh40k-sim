@@ -1774,7 +1774,34 @@ const AI = (() => {
         if (committed)
           committed.set(best.t.uid, (committed.get(best.t.uid) || 0) +
                                     damage(g, u, best.t, best.ws, false) * best.share);
+        /* 10.02 — every weapon has a target of its own, and all of them are chosen before any
+           dice are rolled. The AI fired what could reach its chosen target and left the rest of
+           the unit's guns silent: a squad whose heavy weapon picked something 30" off did
+           nothing with its rifles while another enemy stood in front of it. Each weapon that
+           cannot shoot the chosen target now takes the best target it can. */
+        const others = new Map();
+        const spare = (u.def.weapons || []).filter(w => w.type === 'R' && g.weaponUsable(u, w, best.ty) && !best.ws.includes(w));
+        for (const w of spare) {
+          let pick = null;
+          for (const t of g.validTargets(u, w, best.ty)) {
+            if (t === best.t) continue;
+            const share = (best.ty !== 'indirect' && sightModels(g)) ? g.sightShare(u, t, true) : 1;
+            const v = Math.min(damage(g, u, t, [w], false) * share / Math.max(1, remainingWounds(t)), 1) * prize(g, t, p);
+            if (v > 0 && (!pick || v > pick.v)) pick = { v, t, share };
+          }
+          if (!pick) continue;
+          if (!others.has(pick.t)) others.set(pick.t, { ws: [], share: pick.share });
+          others.get(pick.t).ws.push(w);
+        }
+        if (committed) for (const [t, o] of others)
+          committed.set(t.uid, (committed.get(t.uid) || 0) + damage(g, u, t, o.ws, false) * o.share);
         g.resolveAttacks(u, best.t, best.ws, false);
+        for (const [t, o] of others) {
+          if (u.dead || t.dead || !t.deployed) continue;
+          const st = g.aiStats || (g.aiStats = { moves: 0, stuck: 0, second: 0 });
+          st.split = (st.split || 0) + 1;
+          g.resolveAttacks(u, t, o.ws, false);
+        }
         u.shot = true;
       }
     }

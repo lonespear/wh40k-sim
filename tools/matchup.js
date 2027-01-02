@@ -29,6 +29,10 @@ A.games = +A.games; A.seed = +A.seed; A.rounds = +A.rounds;
 
 const E = CTX.engine(['Game', 'FACTIONS', 'MISSIONS', 'DEPLOYMENTS', 'TERRAIN_LAYOUTS', 'AI', 'PRIMARY', 'SECONDARY'], ['data.js', 'engine.js', 'ai.js']);
 const { Game, FACTIONS, MISSIONS, DEPLOYMENTS, TERRAIN_LAYOUTS, AI } = E;
+/* --preset tabletop: everything the engine knows how to play, in one word. Sight between models
+   (06.01), army rules in full, and the December 2026 update. Anything named separately wins. */
+if (A.preset === 'tabletop') { A.sight = A.sight || 'models'; A.rules = A.rules || 'full'; A.slate = A.slate || 'dec2026'; }
+else if (A.preset) { console.error('--preset takes tabletop'); process.exit(1); }
 if (A.sight) {
   if (A.sight !== 'models' && A.sight !== 'centre') { console.error('--sight takes models or centre'); process.exit(1); }
   Game.SIGHT = A.sight;
@@ -135,7 +139,7 @@ function play(aKey, bKey) {
         };
       }
       AI.playGame(g, { sides: [0, 1] });
-      if (g.aiStats) { STUCK.moves += g.aiStats.moves; STUCK.stuck += g.aiStats.stuck; STUCK.second += g.aiStats.second; STUCK.bent = (STUCK.bent || 0) + (g.aiStats.bent || 0); }
+      if (g.aiStats) { STUCK.moves += g.aiStats.moves; STUCK.stuck += g.aiStats.stuck; STUCK.second += g.aiStats.second; STUCK.bent = (STUCK.bent || 0) + (g.aiStats.bent || 0); STUCK.split = (STUCK.split || 0) + (g.aiStats.split || 0); }
       for (const w of watched) WATCH.push({ died: w.dead ? (w._seen || 1) : null, charged: w._charged == null ? null : w._charged, gap: w._gap || {}, tried: w._tried || 0 });
       if (!g.gameOver) { err++; errs['not finished'] = (errs['not finished'] || 0) + 1; continue; }
       const va = g.vp[seatA], vb = g.vp[1 - seatA];
@@ -175,7 +179,8 @@ function play(aKey, bKey) {
     WATCH.length = 0;
   }
   if (A.refusals && STUCK.moves) console.log(`      units the AI meant to move: ${(STUCK.moves / Math.max(1, n)).toFixed(1)} a game; first choice of spot refused: ${(STUCK.second / Math.max(1, n)).toFixed(2)}; went round a corner: ${((STUCK.bent || 0) / Math.max(1, n)).toFixed(2)}; left standing because every spot was: ${(STUCK.stuck / Math.max(1, n)).toFixed(2)}`);
-  STUCK.moves = STUCK.stuck = STUCK.second = STUCK.bent = 0;
+  if (A.refusals) console.log(`      second targets shot at by weapons that could not reach the first: ${((STUCK.split || 0) / Math.max(1, n)).toFixed(2)} a game`);
+  STUCK.moves = STUCK.stuck = STUCK.second = STUCK.bent = STUCK.split = 0;
   if (A.refusals) {
     const rows = Object.entries(REFUSED).sort((x, y) => y[1] - x[1]);
     console.log(`      refused by the engine, a game: ${(rows.reduce((t, r) => t + r[1], 0) / Math.max(1, n)).toFixed(1)}`);
