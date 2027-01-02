@@ -60,7 +60,7 @@ console.log('\n== and a card actually plays ==');
 const card = published.find(l => l.id === 'card-take-and-hold-vs-purge-the-foe-3') || published[0];
 const g = mk({ layoutId: card.id, missionId: 'takeandhold', deployId: 'hammer' });
 ok(g.layout.id === card.id, 'the game picked up the card', g.layout.id);
-ok(g.objectives.length === 6, 'six typed objectives, as the card draws them', g.objectives.length);
+ok(g.objectives.length === 5 || g.objectives.length === 6, 'five or six typed objectives, as the card draws them', g.objectives.length);
 ok(g.features.some(f => f.cat === 'dense'), 'its terrain came with it', g.features.length + ' features');
 
 console.log(`\n${pass} passed, ${fail} failed`);

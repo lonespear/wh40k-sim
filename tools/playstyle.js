@@ -44,7 +44,9 @@ if (ARG.strip === 'approx' || ARG.strip === 'fx') for (const d of pack.defs) {
   d.abilities = (d.abilities || []).map(a => (ARG.strip === 'fx' && a.src !== 'Core') || a.approx ? Object.assign({}, a, { d: '' }) : a);
 }
 FACTIONS['CHOP:defs'] = pack.defs;
-const BOARDS = CTX.boardSet(TERRAIN_LAYOUTS, 'published');
+// --boards pairing: the three cards this pair of Force Dispositions is dealt (tools/engine_ctx.js)
+const OWN = ARG.boards === 'pairing' ? CTX.pairBoards(TERRAIN_LAYOUTS, pack.armies[ARG.a].disposition, pack.armies[ARG.b].disposition) : [];
+const BOARDS = OWN.length ? OWN : CTX.boardSet(TERRAIN_LAYOUTS, 'published');
 
 /* One real game, as its commentary tells it. Counted the way the engine counts: a leader and
    its bodyguard are one unit, and a squad riding in a transport is a unit that is embarked.

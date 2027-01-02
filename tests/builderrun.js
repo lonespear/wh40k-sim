@@ -161,7 +161,10 @@ const mkey = s => String(s || '').toLowerCase().replace(/[’']/g, '').replace(/
     return l.dispositions.map(k).sort().join('|') === [a0, a1].map(k).sort().join('|');
   }), 'and offers nothing from another pairing');
 
-  const other = LAYOUTS.forPair('Take and Hold', 'Take and Hold');
+  /* Whether a given pairing has cards depends on how many have been transcribed: twenty left some
+     pairings with none, a full set of forty-five leaves none without. Ask about one that cannot
+     exist instead, which is the same question and does not move with the data. */
+  const other = LAYOUTS.forPair('Take and Hold', 'No Such Disposition');
   ok(other.length === 0, 'a pairing with no transcribed card returns nothing', other.length);
   ok(LAYOUTS.forPair('', '').length === 0, 'and an army with no disposition returns nothing');
 

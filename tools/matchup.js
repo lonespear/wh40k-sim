@@ -54,7 +54,7 @@ FACTIONS['CHOP:defs'] = pack.defs;
 /* Boards and primaries, as tools/rank_lists.js does it: the published layout cards when
    data/missions/ holds them, and each player's own primary dealt from the two Force
    Dispositions. On a clone without data/ both fall back, and the first line printed says so. */
-const BOARDS = CTX.boardSet(TERRAIN_LAYOUTS, A.boards);
+const ALL_BOARDS = CTX.boardSet(TERRAIN_LAYOUTS, A.boards);
 let dealt = 0;
 
 const wilson = (k, n) => {
@@ -67,6 +67,14 @@ const mean = xs => xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : 0;
 
 function play(aKey, bKey) {
   const a = pack.armies[aKey], b = pack.armies[bKey];
+  /* --boards pairing: the three cards this pair of Force Dispositions is dealt, not every card. */
+  let BOARDS = ALL_BOARDS;
+  if (A.boards === 'pairing') {
+    const own = CTX.pairBoards(TERRAIN_LAYOUTS, a.disposition, b.disposition);
+    if (own.length) BOARDS = own;
+    else console.error(`no card for ${a.disposition} v ${b.disposition}: playing every published card instead`);
+    console.log(`cards for ${a.name} v ${b.name}: ${BOARDS.map(l => l.name + ' (' + (l.deployment || '?') + ')').join('; ')}`);
+  }
   let win = 0, loss = 0, draw = 0, err = 0; const dVP = [], aliveA = [], aliveB = [], errs = {}, rows = [];
   for (let i = 0; i < A.games; i++) {
     const swap = i % 2 === 1, pair = i >> 1;
@@ -112,7 +120,7 @@ function play(aKey, bKey) {
 }
 
 const others = A.b ? [A.b] : Object.keys(pack.armies).filter(k => k !== A.a);
-console.log(CTX.boardLine(BOARDS) + `; ${A.games} games per pairing, seed ${A.seed}`);
+console.log((A.boards === 'pairing' ? 'boards: each pairing on the cards its two Force Dispositions are dealt, named with its result' : CTX.boardLine(ALL_BOARDS)) + `; ${A.games} games per pairing, seed ${A.seed}`);
 const out = others.map(b => play(A.a, b));
 console.log(dealt ? `primaries: each player's own card in ${dealt} games` : 'primaries: no mission cards in data/missions/, so every game scored the shared built-in mission');
 if (A.dump) fs.writeFileSync(A.dump, JSON.stringify(out, null, 1));

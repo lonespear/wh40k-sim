@@ -226,6 +226,18 @@ Two switches change what you watch. Both are off until you tick them, and both a
   With army rules on, a list that names its Warlord also earns that Warlord's Command point:
   one at the start of each battle round while the Warlord is not destroyed, if its datasheet
   carries the ability (Strategic Commander, or a codex's own name for it).
+- **The 3D figures.** On the 3D table every unit is drawn as a figure built from its datasheet:
+  its keywords say what kind of thing it is, its base how big, its Toughness and Save how
+  heavily built, and the names of its weapons what it holds. A squad is drawn with the weapon
+  most of it carries, and the model or two with a special weapon is drawn with that. Colours
+  follow the faction; the ring on every base is the owner's colour. The figures are original
+  and generic: none is a copy of a miniature. `models.html` shows every one of them, under each
+  datasheet's name when `data/chop/armies.json` is present (`?army=chop` for one list).
+- **Layout cards.** The engine plays on whatever `data/missions/layouts.json` holds. Two tools
+  build it: `tools/build_layouts.py` from this project's own hand-measured cards
+  (`layouts/*.layout`), and `tools/ec_layouts.py --from FILE` from a polygon transcription of a
+  later set of cards. Neither the cards nor the built file is in the repository. On the tools,
+  `--boards pairing` plays a matchup on the three cards its two Force Dispositions are dealt.
 - **December 2026 rules**, on Battle Setup. Off, the core rules are the rulebook as it launched,
   as in every earlier battle. On, they are read at the 9 December 2026 update: Infantry, Beasts
   and Swarms can be hidden in a terrain area that has light terrain, not only dense; and a

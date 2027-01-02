@@ -23,9 +23,9 @@
    as one made flat, and there is no second path to keep in step.
 
    Units are the engine's own derived model positions (Game.modelPoints)
-   on bases of the datasheet's size. The figures are generic shapes by
-   keyword -- a trooper, a rider, a walker, a tank. No miniature is
-   modelled.
+   on bases of the datasheet's size. The figures come from js/models3d.js:
+   original, generic models built from a datasheet's keywords, size and
+   weapons. No miniature is modelled.
 
    It is an ES module, loaded on demand by the 3D button, so a page that
    never presses it loads nothing extra and the headless tests never see
@@ -34,6 +34,7 @@
 
 import * as THREE from '../vendor/three.module.min.js';
 import { OrbitControls } from '../vendor/OrbitControls.js';
+import * as MODELS from './models3d.js';
 
 const IN = 1 / 25.4;
 const OWNER = [
@@ -174,110 +175,17 @@ function makeTag(px) {
 }
 
 /* ------------------------------------------------------------------ figures
-   A figure is a list of parts, each a geometry, a material slot and a placement. A whole unit's
-   parts are merged into ONE mesh (three material groups), so forty units cost about as many draw
-   calls as forty units, not as many as four hundred models. Slots: 0 base, 1 body, 2 trim. */
+   js/models3d.js builds them. A whole unit's figures are assembled into ONE mesh with a group
+   per material slot, so forty units cost about as many draw calls as forty units, not as many
+   as four hundred models. */
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(), _s = new THREE.Vector3(1, 1, 1);
-function part(out, at, geo, slot, x, y, z, rx, ry, rz) {
-  _e.set(rx || 0, ry || 0, rz || 0); _q.setFromEuler(_e); _p.set(x || 0, y || 0, z || 0);
-  out.push({ geo, slot, m: new THREE.Matrix4().compose(_p, _q, _s).premultiply(at) });
-}
-const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
-const cyl = (r, h, seg) => new THREE.CylinderGeometry(r, r, h, seg || 18);
-const cap = (r, len) => new THREE.CapsuleGeometry(r, Math.max(0.01, len), 4, 10);
-const ball = r => new THREE.SphereGeometry(r, 12, 8);
-
-/** What to draw for a datasheet, from its keywords. Generic by design: see the header. */
-function kindOf(def) {
-  const kw = (def && def.kw) || [], has = k => kw.includes(k);
-  if (has('AIRCRAFT')) return 'flyer';
-  if (has('TITANIC')) return 'titan';
-  if (has('VEHICLE')) return has('WALKER') ? 'walker' : 'tank';
-  if (has('MONSTER')) return 'monster';
-  if (has('MOUNTED') || has('BEASTS')) return 'mounted';
-  if (has('CHARACTER')) return 'hero';
-  return ((def && def.base) || 32) >= 40 ? 'elite' : 'inf';
-}
-/** Height of a figure above the table, for labels, picking and the eye-level camera. */
-function heightOf(kind, r) {
-  return kind === 'titan' ? r * 2.5 : kind === 'monster' ? r * 2.9 + 0.2 : kind === 'walker' ? r * 1.15
-       : kind === 'tank' ? r * 0.95 : kind === 'flyer' ? r * 0.9 + 2.2 : kind === 'mounted' ? r * 2.1 + 0.2
-       : kind === 'elite' ? 1.9 : kind === 'hero' ? 2.1 : 1.45;
-}
-function figure(out, at, kind, r) {
-  if (kind === 'tank') {
-    part(out, at, box(r * 2.05, r * 0.55, r * 1.2), 1, 0, r * 0.42);
-    part(out, at, box(r * 1.15, r * 0.24, r * 0.95), 1, -r * 0.2, r * 0.81);
-    for (const s of [-1, 1]) part(out, at, box(r * 2.15, r * 0.4, r * 0.24), 0, 0, r * 0.2, s * r * 0.6);
-    part(out, at, box(r * 0.22, r * 0.09, r * 0.8), 2, r * 0.9, r * 0.58);
-    part(out, at, cyl(r * 0.05, r * 0.9, 8), 0, r * 0.5, r * 0.85, 0, 0, 0, Math.PI / 2);
-    return;
-  }
-  if (kind === 'flyer') {
-    part(out, at, cyl(r * 0.5, 0.13, 24), 0, 0, 0.065);
-    part(out, at, cyl(0.06, 2.0, 6), 0, 0, 1.1);
-    part(out, at, box(r * 2.0, r * 0.3, r * 0.5), 1, 0, 2.2);
-    part(out, at, box(r * 0.7, r * 0.08, r * 2.2), 1, -r * 0.1, 2.2);
-    part(out, at, box(r * 0.4, r * 0.4, r * 0.08), 2, -r * 0.85, 2.2 + r * 0.25);
-    return;
-  }
-  part(out, at, cyl(r, 0.13, 24), 0, 0, 0.065);
-  if (kind === 'walker') {
-    const hy = r * 0.62;
-    part(out, at, box(r * 1.05, r * 0.42, r * 0.78), 1, 0, hy);
-    part(out, at, box(r * 0.5, r * 0.26, r * 0.46), 2, r * 0.12, hy + r * 0.34);
-    part(out, at, cyl(r * 0.07, r * 0.8, 8), 0, r * 0.75, hy + r * 0.34, 0, 0, 0, Math.PI / 2);
-    for (let i = 0; i < 6; i++) {
-      const side = i < 3 ? -1 : 1, along = (i % 3 - 1) * r * 0.42;
-      part(out, at, box(r * 0.1, r * 0.85, r * 0.1), 1, along * 1.25, hy * 0.55, side * r * 0.62, -side * 0.72, 0, -(i % 3 - 1) * 0.28);
-    }
-  } else if (kind === 'titan') {
-    for (const s of [-1, 1]) {
-      part(out, at, box(r * 0.26, r * 1.0, r * 0.3), 1, 0, 0.13 + r * 0.5, s * r * 0.36);
-      part(out, at, box(r * 0.5, r * 0.12, r * 0.36), 0, r * 0.08, 0.19, s * r * 0.36);
-      part(out, at, box(r * 0.3, r * 0.75, r * 0.28), 1, r * 0.05, 0.13 + r * 1.5, s * r * 0.8);
-      part(out, at, cyl(r * 0.08, r * 0.8, 8), 0, r * 0.5, 0.13 + r * 1.25, s * r * 0.8, 0, 0, Math.PI / 2);
-    }
-    part(out, at, box(r * 0.7, r * 0.7, r * 1.1), 1, 0, 0.13 + r * 1.4);
-    part(out, at, box(r * 0.85, r * 0.3, r * 1.45), 2, -r * 0.05, 0.13 + r * 1.9);
-    part(out, at, box(r * 0.3, r * 0.26, r * 0.3), 0, r * 0.38, 0.13 + r * 1.62);
-  } else if (kind === 'monster') {
-    part(out, at, cap(r * 0.42, r * 1.3), 1, 0, 0.13 + r * 1.07);
-    part(out, at, ball(r * 0.3), 2, 0, 0.13 + r * 2.45);
-    for (const s of [-1, 1]) part(out, at, cap(r * 0.16, r * 0.9), 1, 0, 0.13 + r * 1.45, s * r * 0.62);
-  } else if (kind === 'mounted') {
-    part(out, at, cap(r * 0.36, r * 1.0), 1, 0, 0.13 + r * 0.5, 0, 0, 0, Math.PI / 2);
-    part(out, at, cap(r * 0.2, r * 0.5), 1, -r * 0.1, 0.13 + r * 1.2);
-    part(out, at, ball(r * 0.17), 2, -r * 0.1, 0.13 + r * 1.75);
-  } else {
-    const tall = kind === 'elite' ? 1.55 : (kind === 'hero' ? 1.45 : 1.05), rr = r * (kind === 'inf' ? 0.5 : 0.48);
-    part(out, at, cap(rr, tall - rr * 2), 1, 0, 0.13 + tall / 2);
-    part(out, at, ball(rr * 0.72), 2, 0, 0.13 + tall + rr * 0.45);
-    if (kind === 'hero') part(out, at, new THREE.ConeGeometry(rr * 0.5, 0.5, 8), 2, 0, 0.13 + tall + rr * 1.5);
-  }
-}
-/** One geometry from many parts, grouped by material slot. */
-function merge(parts) {
-  const pos = [[], [], []], nor = [[], [], []];
-  for (const p of parts) {
-    const g = p.geo.index ? p.geo.toNonIndexed() : p.geo;
-    g.applyMatrix4(p.m);
-    const a = g.attributes.position.array, n = g.attributes.normal.array;
-    for (let i = 0; i < a.length; i++) { pos[p.slot].push(a[i]); nor[p.slot].push(n[i]); }
-    if (g !== p.geo) g.dispose();
-    p.geo.dispose();
-  }
-  const out = new THREE.BufferGeometry(), P = [], N = [];
-  let start = 0;
-  for (let s = 0; s < 3; s++) {
-    const count = pos[s].length / 3;
-    if (!count) continue;
-    for (let i = 0; i < pos[s].length; i++) { P.push(pos[s][i]); N.push(nor[s][i]); }
-    out.addGroup(start, count, s); start += count;
-  }
-  out.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
-  out.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
-  return out;
+const PROFILE = new Map();
+/** What to draw for a datasheet (MODELS.profile), worked out once per datasheet. */
+function profileOf(def) {
+  const id = (def && (def.id || def.name)) || '?';
+  let p = PROFILE.get(id);
+  if (!p) { p = MODELS.profile(def); PROFILE.set(id, p); }
+  return p;
 }
 
 /* ------------------------------------------------------------------ the view */
@@ -328,12 +236,15 @@ export function create(host, api) {
     steel: std({ map: metalTexture(3, [70, 76, 82]), roughness: 0.65, metalness: 0.55 }),
     rust: std({ map: metalTexture(5, [128, 78, 44]), roughness: 0.8, metalness: 0.3 }),
     base: std({ color: 0x191a1b, roughness: 0.7 }),
-    owner: OWNER.map(o => [
-      std({ color: 0x191a1b, roughness: 0.7 }),
-      std({ color: o.body, roughness: 0.55, metalness: 0.15 }),
-      std({ color: o.trim, roughness: 0.45, metalness: 0.6 }),
-    ]),
   };
+  /* A unit's materials: its faction's colours, and its owner's colour on the ring of every base. */
+  const FIG = new Map();
+  function figMats(owner, key) {
+    const k = owner + '|' + key;
+    let m = FIG.get(k);
+    if (!m) { m = MODELS.materials(std, key, (OWNER[owner] || OWNER[0]).line); FIG.set(k, m); }
+    return m;
+  }
   const ruinMats = {};
   function ruinMat(variant, h) {
     const k = variant + ':' + h;
@@ -507,9 +418,9 @@ export function create(host, api) {
       if (!(gr.n > 0)) continue;
       let def = u.baseDef || u.def;
       if (gr.fromLeader) { const L = g.units.find(x => x.uid === gr.fromLeader); if (L) def = L.baseDef || L.def; }
-      for (let i = 0; i < gr.n; i++) specs.push({ kind: kindOf(def), r: ((def && def.base) || 32) * IN / 2, lead: !!gr.fromLeader });
+      for (let i = 0; i < gr.n; i++) specs.push({ spec: profileOf(def), r: ((def && def.base) || 32) * IN / 2, lead: !!gr.fromLeader });
     }
-    const own = { kind: kindOf(u.baseDef || u.def), r: (((u.baseDef || u.def) || {}).base || 32) * IN / 2, lead: false };
+    const own = { spec: profileOf(u.baseDef || u.def), r: (((u.baseDef || u.def) || {}).base || 32) * IN / 2, lead: false };
     while (specs.length < u.models) specs.push(own);            // the engine's count is the one that is true
     specs.length = Math.max(1, u.models | 0);
     return specs;
@@ -526,17 +437,21 @@ export function create(host, api) {
     // leaders and the biggest bases take the points nearest the middle
     const order = pts.map((p, i) => i).sort((a, b) => Math.hypot(pts[a].x, pts[a].y) - Math.hypot(pts[b].x, pts[b].y));
     specs.sort((a, b) => (b.lead - a.lead) || (b.r - a.r));
-    const head = heading(u), r = rng(hash(u.uid)), parts = [];
+    const head = heading(u), r = rng(hash(u.uid)), inst = [];
     let top = 1.4;
+    const altUsed = new Map();                                   // how many of a squad's special weapons are drawn so far
     specs.forEach((s, i) => {
       const p = pts[order[i]] || { x: 0, y: 0 };
-      const big = s.kind === 'tank' || s.kind === 'walker' || s.kind === 'titan' || s.kind === 'flyer' || s.kind === 'mounted';
+      let sp = s.spec;
+      if (sp.alt && !s.lead) { const n = altUsed.get(sp) || 0; if (n < sp.alt.n) { altUsed.set(sp, n + 1); sp = sp.alt.spec; } }
+      const big = MODELS.isBig(sp);
       _e.set(0, head + (big ? 0 : (r() - 0.5) * 0.9), 0); _q.setFromEuler(_e); _p.set(p.x, 0, p.y);
-      figure(parts, new THREE.Matrix4().compose(_p, _q, _s), s.kind, s.r);
-      top = Math.max(top, heightOf(s.kind, s.r));
+      const tpl = MODELS.template(sp, s.r, (r() * MODELS.VARIANTS) | 0);
+      inst.push({ tpl, m: new THREE.Matrix4().compose(_p, _q, _s) });
+      top = Math.max(top, tpl.top);
     });
     if (rec.body) { rec.grp.remove(rec.body); rec.body.geometry.dispose(); }
-    rec.body = new THREE.Mesh(merge(parts), M.owner[u.owner] || M.owner[0]);
+    rec.body = new THREE.Mesh(MODELS.assemble(inst), figMats(u.owner, specs[0].spec.palette));
     rec.body.castShadow = true; rec.body.receiveShadow = true;
     rec.grp.add(rec.body);
     rec.top = top;

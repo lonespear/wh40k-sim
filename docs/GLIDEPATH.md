@@ -2731,3 +2731,83 @@ is last night's table. "December" is the new data with the setting on.
 2. **Post-December lists** for the five opponents.
 3. Then last night's list: the Custodes list played properly, the AI's estimate reading
    modifiers everywhere, Feel No Pain against mortal wounds.
+
+## Addendum, 2027-01-02 (early hours) — the December cards, and figures on the table
+
+Two things, both from the "Not done" list above and from the owner asking for models on the 3D
+table. Neither changes a rule.
+
+### 1. The December layout cards
+
+`tools/ec_layouts.py` builds `data/missions/layouts.json` from a polygon transcription of the
+Event Companion's cards. The transcription used is an open project's rebuild of all 45 cards of
+the 9 December Companion (MIT licensed; the file is outside the tracked tree, like this
+project's own cards). The engine, the tools and Battle Setup read the built file as before.
+
+What the tool decides, each printed when it runs:
+
+- A wall is handed to the engine as rectangles, because its sight and movement tests read a
+  feature as a centre, a size and an angle. 1,260 features became 2,344 rectangles; 902 were an
+  L or a U cut into the rectangles it is made of; none had to be enclosed whole.
+- A centre objective on the seam of two pieces is **one objective** (14.01: the objective is a
+  point, and the terrain under it is the objective), so its two pieces are joined into one
+  area. 14 joins are exact. 7 are two pieces offset like bricks, joined by a hull a little
+  larger than the two; they are on four cards, none of them a Purge the Foe card.
+- Heights are not carried: the source says tall or medium, not inches.
+
+**Checked against this project's own cards.** Of the 20 hand-measured cards, 9 are unchanged in
+December, and on those the two transcriptions put the terrain within 0.13" to 0.73" of each
+other, which is two people measuring the same card. The other 11 were redrawn: terrain moved by
+1.3" to 4.6" and 7 of them changed deployment map. On all 45 cards each home objective is inside
+its own deployment zone. A game was played on every card twice (90 games): no errors.
+
+**What the old cards had wrong, by today's reading.** They drew six objectives on every card.
+The December set draws five on five pairings, and where a hand-measured card marked two centre
+plates that are one seam objective it counted that objective twice. Three tests asserted "six"
+and now assert what 14.01 says.
+
+`--boards pairing` on `tools/matchup.js` and `tools/playstyle.js` plays a matchup on the three
+cards its two Force Dispositions are dealt. Until now every matchup ran across every card.
+
+Chop against each list on its own three December cards, 60 games, otherwise as the table above:
+
+| Chop against | All 20 old cards | Its own three December cards | By card (1, 2, 3) |
+| --- | --- | --- | --- |
+| Iron Hands | 85% | 51-9, **85%** [74, 92] | 18-2, 15-5, 18-2 |
+| Custodes | 81% | 55-4-1, **93%** [84, 97] | 18-2, 19-0-1, 18-2 |
+| Imperial Knights | 58% | 26-33-1, **44%** [32, 57] | 8-12, 9-10-1, 9-11 |
+| Orks | 47% | 35-24-1, **59%** [47, 71] | 13-7, 12-7-1, 10-10 |
+| World Eaters | 63% | 37-23, **62%** [49, 73] | 13-7, 11-9, 13-7 |
+| The four that are not World Eaters | 68% [61, 73] | **70%** [64, 76] | |
+
+These are different boards, so nothing here is paired with the column beside it. Knights and
+Orks trade places and the pooled number does not move. No one card decides a matchup.
+
+With the old cards put back and the old army data, output is byte-identical to before.
+
+### 2. Figures on the 3D table
+
+`js/models3d.js` replaces the capsule-and-ball figures. A figure is built from the datasheet
+alone: keywords give the kind (on foot, rider, bike, hover bike, beast, monster, beast of
+burden, tank, skimmer, aircraft, walker, crawler, war engine), base size gives the scale,
+Toughness and Save the build, and the names of the weapons what is held: nine gun shapes and
+seven hand weapons. A squad is drawn with the weapon most of it carries, and the right number of
+models with its special weapon. Each figure is baked once in four poses and a unit is still one
+mesh. `models.html` is a gallery of them.
+
+**They are original and generic on purpose.** The owner asked for recognisable, specific models
+from open sources. What is open and is also a recognisable copy of a manufacturer's miniature
+is a fan's rip or re-sculpt of that miniature, and this repository does not take those. So the
+figures say what a unit is and what it is armed with, and stop there.
+
+A whole AI game on the 3D table takes the same 50 seconds it did, with no page errors.
+
+### Not done
+
+- Seven seam objectives joined by a hull instead of an exact outline.
+- Terrain heights from the cards.
+- The Determined Acquisition card's new wording, and any mission text that names "the six
+  objectives".
+- Opponent lists from after 9 December. Still the cuts above.
+- Figures: no per-model wargear beyond one special weapon, no faction-specific shapes, and a
+  datasheet whose weapon names say nothing gets a plain rifle or blade.
