@@ -65,8 +65,11 @@ const wilson = (k, n) => {
 const pct = x => (100 * x).toFixed(0).padStart(3) + '%';
 const mean = xs => xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : 0;
 
+const RULES = (typeof ARMY_RULES !== 'undefined') ? ARMY_RULES : (() => { try { return require('../js/armyrules.js'); } catch (e) { return null; } })();
+const USED = [{}, {}], DEMISE = { rolls: 0, blasts: 0 };
 function play(aKey, bKey) {
   const a = pack.armies[aKey], b = pack.armies[bKey];
+  USED[0] = {}; USED[1] = {}; DEMISE.rolls = DEMISE.blasts = 0;
   /* --boards pairing: the three cards this pair of Force Dispositions is dealt, not every card. */
   let BOARDS = ALL_BOARDS;
   if (A.boards === 'pairing') {
@@ -101,6 +104,10 @@ function play(aKey, bKey) {
       AI.playGame(g, { sides: [0, 1] });
       if (!g.gameOver) { err++; errs['not finished'] = (errs['not finished'] || 0) + 1; continue; }
       const va = g.vp[seatA], vb = g.vp[1 - seatA];
+      if (g.rules) {                                   // what each side spent its Command points on
+        [seatA, 1 - seatA].forEach((seat, k) => { const used = (g.rules.p[seat] && g.rules.p[seat].used) || {}; for (const id in used) USED[k][id] = (USED[k][id] || 0) + used[id]; });
+        if (g.rules.demise) { DEMISE.rolls += g.rules.demise.rolls; DEMISE.blasts += g.rules.demise.blasts; }
+      }
       if (va > vb) win++; else if (vb > va) loss++; else draw++;
       dVP.push(va - vb);
       rows.push({ i, seatA, board: BOARDS[pair % BOARDS.length].id, vpA: va, vpB: vb,
@@ -116,7 +123,13 @@ function play(aKey, bKey) {
   console.log(`${a.name.padEnd(12)} v ${b.name.padEnd(34)} ${String(win).padStart(3)}-${String(loss).padEnd(3)} (${draw} drawn)  win ${pct(n ? win / n : 0)} [${pct(ci[0])},${pct(ci[1])}]` +
               `  VP diff ${mean(dVP).toFixed(1).padStart(6)}  units left ${mean(aliveA).toFixed(1)} v ${mean(aliveB).toFixed(1)}` + (err ? `  ERRORS ${err}` : ''));
   if (err) for (const [m, c] of Object.entries(errs)) console.log(`      ${c}x ${m}`);
-  return { a: aKey, b: bKey, win, loss, draw, err, dVP: mean(dVP), ci, games: rows };
+  const per = o => Object.entries(o).sort((x, y) => y[1] - x[1]).map(([id, c]) => `${(RULES && RULES.STRATS[id] ? RULES.STRATS[id].n : id)} ${(c / Math.max(1, n)).toFixed(2)}`).join(', ');
+  if (Object.keys(USED[0]).length || Object.keys(USED[1]).length) {
+    console.log(`      own stratagems a game, ${a.name}: ${per(USED[0]) || 'none'}`);
+    console.log(`      own stratagems a game, ${b.name}: ${per(USED[1]) || 'none'}`);
+  }
+  if (DEMISE.rolls) console.log(`      Deadly Demise: ${(DEMISE.rolls / Math.max(1, n)).toFixed(2)} rolls and ${(DEMISE.blasts / Math.max(1, n)).toFixed(2)} blasts a game`);
+  return { a: aKey, b: bKey, win, loss, draw, err, dVP: mean(dVP), ci, games: rows, used: [USED[0], USED[1]], demise: Object.assign({}, DEMISE) };
 }
 
 const others = A.b ? [A.b] : Object.keys(pack.armies).filter(k => k !== A.a);

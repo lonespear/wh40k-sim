@@ -1450,6 +1450,45 @@ const AI = (() => {
     }
     if (q.id === 'skulls') return spare(g, p, 1) && g.round <= 5;
     if (q.id === 'offering') return spare(g, p, 1) && g.round >= 2;
+    const worth = x => !!x && (bigPrize(x) || woundsLeft(x) >= 8);
+    const onObjective = x => (g.objectives || []).some(o => o.area && g.overlapsArea(x, o.area));
+    const foesOf = list => list.filter(o => o.owner !== p), friendsOf = list => list.filter(o => o.owner === p);
+    // better dice on an attack: only when the target is worth a Command point
+    if (q.id === 'exile' || q.id === 'brutal' || q.id === 'interred' || q.id === 'bursts') return spare(g, p, 1) && worth(t);
+    if (q.id === 'shadows') return spare(g, p, 1) && !!t && (bigPrize(t) || woundsLeft(t) >= 6);
+    if (q.id === 'survivor') {                   // -1 to wound: against guns stronger than the hull and heavy enough to matter
+      const a = q.attacker;
+      return spare(g, p, 1) && (a.def.weapons || []).some(w => w.type === 'R' && (w.s || 0) > u.def.t && avgDice(w.d) >= 3);
+    }
+    if (q.id === 'vigil') {                      // -1 Damage, 2 CP: against blows or shots that do 2 or more
+      const a = q.attacker;
+      return spare(g, p, 2) && (a.def.weapons || []).some(w => w.type === (q.melee ? 'M' : 'R') && avgDice(w.d) >= 2) && (bigPrize(a) || woundsLeft(a) >= 6);
+    }
+    if (q.id === 'tilt') return spare(g, p, 1) && g.round <= 3;
+    if (q.id === 'fury') return spare(g, p, 1) && q.need >= 6 && q.need <= 12;
+    if (q.id === 'spear') return spare(g, p, 1) && (u.def.weapons || []).some(w => w.type === 'R' && (avgDice(w.d) >= 2 || avgDice(w.a) >= 4));
+    if (q.id === 'spirits') return spare(g, p, 1) && q.mortals >= 3 && (bigPrize(u) || q.mortals * 2 >= woundsLeft(u));
+    if (q.id === 'machine') return spare(g, p, 1) && (q.half || q.weapons.reduce((n, w) => n + avgDice(w.a) * (w.bearers || 1), 0) >= 8);
+    if (q.id === 'snares') {                     // where somebody is coming to take it
+      const o = q.objective;
+      return spare(g, p, 1) && g.units.some(e => e.owner !== p && !e.dead && e.deployed && !e.embarkedIn && !e.merged && o.area && g.gap(e, u) <= 18);
+    }
+    if (q.id === 'krunch') return spare(g, p, 1) && q.foes.some(onObjective);
+    if (q.id === 'fink') return spare(g, p, 1) && !!t && (bigPrize(t) || woundsLeft(t) >= 5);
+    // a wreck that takes somebody with it: more of theirs than of ours in the blast
+    if (q.id === 'noble' || q.id === 'animus') {
+      const theirs = foesOf(q.near), ours = friendsOf(q.near);
+      return (g.cp[p] || 0) >= 1 && theirs.length > ours.length && (theirs.some(bigPrize) || theirs.length >= 2 || q.id === 'noble');
+    }
+    if (q.id === 'headbutt') {                   // 8 dice, a 4+ each: the wounded first, then the biggest
+      if ((g.cp[p] || 0) < 1) return null;
+      return q.options.slice().sort((a, b) => (woundsLeft(a) <= 4 ? 0 : 1) - (woundsLeft(b) <= 4 ? 0 : 1) || (bigPrize(b) ? 1 : 0) - (bigPrize(a) ? 1 : 0) || woundsLeft(a) - woundsLeft(b))[0] || null;
+    }
+    if (q.id === 'grav') {                       // -1 to a charge: on the most dangerous unit whose charge is not already certain
+      if (!spare(g, p, 1)) return null;
+      const c = q.options.filter(o => o.need >= 5 && (o.unit.def.weapons || []).some(w => w.type === 'M'));
+      return c.sort((a, b) => (bigPrize(b.unit) ? 1 : 0) - (bigPrize(a.unit) ? 1 : 0) || woundsLeft(b.unit) - woundsLeft(a.unit))[0] || null;
+    }
     return false;
   }
   function abilityChoice(g, p, q) {

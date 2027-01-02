@@ -2889,3 +2889,103 @@ Chop against each list on its own three December cards, 60 games, same seeds as 
 - A picker, so that a person chooses these instead of the AI.
 - Whether the AI's stated rules for spending Command points are any good. They are a first guess
   and were not tuned against anything.
+
+
+## Addendum, 2027-01-02 (small hours) — the other four armies' stratagems, and Deadly Demise
+
+**What changed.** The last entry gave one army its detachment's stratagems and said plainly that
+this flattered it. This one gives the other four lists theirs, as far as the engine has a moment to
+ask for them, and adds a core rule that was never played.
+
+- **Deadly Demise (24.08)** is rolled for: a destroyed model with the ability, once its passengers
+  are out, rolls a D6 and on a 6 every unit within 6", friend or foe, suffers the mortal wounds it
+  names. Twenty-one datasheets in the six lists have it. A leader's model keeps its own datasheet,
+  so a bodyguard model falling rolls nothing for its leader's ability. It is resolved where the
+  model falls, which is before any attacks its killer has left; with one target those attacks have
+  nothing left to hit.
+- **One stratagem on a unit in a phase (15.01)** now covers a detachment's stratagems as well as
+  the core ones. Before this a World Eaters unit could take Hack and Slash and Aspire to Infamy in
+  the same Fight phase. It cannot.
+- **Nineteen stratagems** for the four other lists. Knights (Freeblade Company): Strength from
+  Exile, Survivor of Strife, Full Tilt, Noble Sacrifice. Space Marines (Medusa's Wrath, Phobos
+  Shadow Force): Methodical Brutality, Spirits of Iron, Vengeful Animus, Power of the Machine
+  Spirit, Strike from the Shadows, Mortis Snares. Custodes (Lions of the Emperor, Might of the
+  Moritoi, Solar Watch): Vigil Unending, Fury of the Emperor, Honoured Interred, At Spear's Length,
+  Gravimetric Grenade. Orks (Blitz Brigade, Da Big Hunt, Flyboyz): Long, Uncontrolled Bursts,
+  Flyin' Headbutt, Impending Krunch, Where D'ya Fink You're Going?
+- The engine gained the moments they wait for: a model destroyed, a unit that has shot, a fall
+  back, a move ended, a charge ended, the end of a phase. `tools/matchup.js` now prints what each
+  side spent its Command points on, a game, and how often Deadly Demise was rolled and went off.
+- `tests/oppstratrun.js`, 70 assertions. 50 fast suites pass. Byte-identical with settings off, and
+  `--rules written` still reproduces the first army-rules run to the point.
+
+All of it is the second level of the setting (`--rules full`). That level means "everything the
+module plays at this commit", so its numbers are comparable only within one commit or through a
+paired run like the one below.
+
+**One approximation, stated.** The Gravimetric Grenade is thrown at the start of the other
+player's Charge phase. Here it is thrown as the first charge of that phase is rolled: the thrower
+chooses among every enemy unit in reach before any dice are seen, but does know that somebody is
+about to charge.
+
+**Not played, by list.** Orks: Keep It Runnin', Readied Brawlers, Goaded into Action, Instinctive
+Hunters, Whirligig Evasion. Custodes: Unleash the Lions, Unstoppable Momentum, Unceasing Onslaught,
+Inexorable. Knights: Point-blank Barrage, Flanking Manoeuvres. Space Marines: Ancient Fury (the
+list has no Dreadnought), Unbowed Conviction, Tactical Withdrawal. Nine of these fourteen are a
+move or a redeployment in the other player's turn, which the engine has no way to ask for yet.
+
+### The measurement
+
+Chop against each list on its own three December cards, 60 games, same seeds as the two tables
+before. Model sight, the PvP heuristics for both sides, the December slate.
+
+| Chop against | No stratagems (`written`) | World Eaters' only | Everybody's, and Deadly Demise |
+|---|---|---|---|
+| Iron Hands gunline | 51-9, 85% | 55-5, 92% | 52-7-1, 88% [77, 94] |
+| Custodes, bikes and dreadnoughts | 55-4-1, 93% | 58-2, 97% | 54-5-1, 92% [82, 96] |
+| Imperial Knights, Freeblade | 26-33-1, 44% | 36-23-1, 61% | 33-27, 55% [42, 67] |
+| Orks, rigs and planes | 35-24-1, 59% | 34-25-1, 58% | 39-19-2, 67% [54, 78] |
+| Top World Eaters list (mirror) | 37-23, 62% | 37-23, 62% | 34-25-1, 58% [45, 69] |
+| **The four that are not the mirror** | **70% [64, 76]** | **77% [71, 82]** | **74% [68, 79]** |
+
+Paired, game for game, over the 240 games that are not the mirror: against the run with only World
+Eaters' stratagems the opponents' margin rose by 3.0 VP a game [-0.6, +6.5]; against the run with
+no stratagems at all it is 2.3 VP lower [-6.0, +1.3]. Neither interval excludes zero. No single
+matchup moved by more than its own interval either.
+
+**Reading.** The honest summary is that a list's own stratagems, as the AI spends them, are worth a
+few VP a game to whoever has them, and that once both sides have them most of it cancels. Chop's
+five points of advantage in the last entry shrank to about two, and two is inside the noise. The
+Knights number is the one to watch: 44%, 61% and 55% across the three columns are three draws from
+a matchup that is close to even, not a trend.
+
+What each side spent, a game (own stratagems only, not the core ones):
+
+| List | What it used, times a game |
+|---|---|
+| Chop | Blood Offering 0.2 to 0.5, Hack and Slash 0.2 to 0.4, Frenzied Resilience up to 0.3, the rest under 0.1 |
+| Iron Hands | Mortis Snares 1.5, Methodical Brutality 1.4, Spirits of Iron 0.8, Vengeful Animus 0.2, Power of the Machine Spirit 0.15 |
+| Custodes | Honoured Interred 3.0, Gravimetric Grenade 0.8, At Spear's Length 0.3, Vigil Unending 0.2 |
+| Knights | Survivor of Strife 1.3, Noble Sacrifice 0.7, Strength from Exile 0.65, Full Tilt 0.2 |
+| Orks | Impending Krunch 1.3, Long, Uncontrolled Bursts 0.5, Where D'ya Fink You're Going? 0.3, Flyin' Headbutt 0.2 |
+
+Deadly Demise was rolled five to eight times a game and went off about 1.2 times, a little over
+one roll in six because two of the stratagems load the die.
+
+### Caveats
+
+- **The AI does not know any of this is coming.** It does not keep its own units out of 6" of a
+  Knight it is about to kill, does not avoid a snared objective, and does not count an opponent's
+  -1 Damage when it picks a target. A player would. Every stratagem here is therefore a little
+  stronger against the AI than against a person, on both sides.
+- **The AI's rules for spending are a first guess**, untuned. Chop spends about one Command point
+  a game on its own stratagems and the Custodes list about four; that gap is the rules I wrote, not
+  a finding about the armies.
+- The Custodes list is still played badly. Its 92% is not a statement about Custodes.
+- The opponent lists are still my cuts to December points, not lists from a December event.
+
+### Open after this
+
+- The fourteen stratagems above, nine of which need a reaction move.
+- Chop's remaining rules (next entry).
+- Teaching the AI to expect a blast, a snare and a grenade.

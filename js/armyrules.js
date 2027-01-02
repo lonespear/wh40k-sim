@@ -210,17 +210,44 @@ const ARMY_RULES = (() => {
     skulls:   { n: 'Skulls for the Skull Throne!', cp: 1, det: 'berzerker warband' },
     offering: { n: 'Blood Offering', cp: 1, det: 'berzerker warband' },
     aspire:   { n: 'Aspire to Infamy', cp: 1, det: 'vessels of wrath' },
+    // Imperial Knights
+    exile:    { n: 'Strength from Exile', cp: 1, det: 'freeblade company' },
+    survivor: { n: 'Survivor of Strife', cp: 1, det: 'freeblade company' },
+    tilt:     { n: 'Full Tilt', cp: 1, det: 'freeblade company' },
+    noble:    { n: 'Noble Sacrifice', cp: 1, det: 'freeblade company' },
+    // Space Marines
+    brutal:   { n: 'Methodical Brutality', cp: 1, det: "medusa's wrath" },
+    spirits:  { n: 'Spirits of Iron', cp: 1, det: "medusa's wrath" },
+    animus:   { n: 'Vengeful Animus', cp: 1, det: "medusa's wrath" },
+    machine:  { n: 'Power of the Machine Spirit', cp: 1, det: "medusa's wrath" },
+    shadows:  { n: 'Strike from the Shadows', cp: 1, det: 'phobos shadow force' },
+    snares:   { n: 'Mortis Snares', cp: 1, det: 'phobos shadow force' },
+    // Adeptus Custodes
+    vigil:    { n: 'Vigil Unending', cp: 2, det: 'lions of the emperor' },
+    fury:     { n: 'Fury of the Emperor', cp: 1, det: 'lions of the emperor' },
+    interred: { n: 'Honoured Interred', cp: 1, det: 'might of the moritoi' },
+    spear:    { n: "At Spear's Length", cp: 1, det: 'solar watch' },
+    grav:     { n: 'Gravimetric Grenade', cp: 1, det: 'solar watch' },
+    // Orks
+    bursts:   { n: 'Long, Uncontrolled Bursts', cp: 1, det: 'flyboyz' },
+    headbutt: { n: "Flyin' Headbutt", cp: 1, det: 'flyboyz' },
+    krunch:   { n: 'Impending Krunch', cp: 1, det: 'blitz brigade' },
+    fink:     { n: "Where D'ya Fink You're Going?", cp: 1, det: 'da big hunt' },
   };
   const now = g => (g.turnNo || 0) + ':' + g.phase;
-  function canStrat(g, p, id) {
+  /** 15.01: a stratagem once a phase, and one stratagem on a unit a phase, the core ones included. */
+  function canStrat(g, p, id, unit) {
     const S = STRATS[id], s = st(g, p);
-    return !!(g.rules && g.rules.full && s && s.det.includes(S.det) && (g.cp[p] || 0) >= S.cp && !(s.strat && s.strat[id] === now(g)));
+    return !!(g.rules && g.rules.full && s && s.det.includes(S.det) && (g.cp[p] || 0) >= S.cp && !(s.strat && s.strat[id] === now(g)) &&
+              !(unit && g.stratTargets && g.stratTargets[unit.uid]));
   }
   function useStrat(g, p, id, unit, why) {
     const S = STRATS[id], s = st(g, p);
     g.cp[p] -= S.cp;
     s.strat = s.strat || {}; s.strat[id] = now(g);
+    if (unit) (g.stratTargets = g.stratTargets || {})[unit.uid] = true;
     s.stratsUsed = (s.stratsUsed || 0) + 1;
+    s.used = s.used || {}; s.used[id] = (s.used[id] || 0) + 1;
     say(g, p, `<b>${S.n}</b> (${S.cp} CP) — ${unit.name}${why ? ': ' + why : ''}.`);
   }
   const marked = (g, u, id) => !!(u && u.mark && u.mark[id] === now(g));
@@ -543,13 +570,180 @@ const ARMY_RULES = (() => {
         roll = again; u.advanceRerolled = true;
       }
     }
+    // no roll at all: a flat 6", or 9" for the light Knights
+    if (g.rules.full && kw(u, 'IMPERIAL KNIGHTS') && canStrat(g, u.owner, 'tilt', u) && yes(g, u.owner, { rule: 'strat', id: 'tilt', unit: u })) {
+      const flat = (kw(u, 'ARMIGER') || /destrier/i.test(u.def.name || '')) ? 9 : 6;
+      useStrat(g, u.owner, 'tilt', u, `it advances ${flat}" without rolling`);
+      return flat;
+    }
     if (quality(g, u, 'eager')) roll += 1;
     return roll;
   }
   function chargeBonus(g, u) {
     if (!g.rules) return 0;
-    const lust = blessed(g, u, 'bloodlust');
-    return (lust ? 1 : 0) + (lust && g.rules.full && /battle-lust/i.test(text(u)) ? 1 : 0) + (quality(g, u, 'eager') ? 1 : 0);
+    const lust = blessed(g, u, 'bloodlust'), p = u.owner, q = 1 - p;
+    let n = (lust ? 1 : 0) + (lust && g.rules.full && /battle-lust/i.test(text(u)) ? 1 : 0) + (quality(g, u, 'eager') ? 1 : 0);
+    if (!g.rules.full) return n;
+    // a Terminator unit that came down this turn
+    if (kw(u, 'ADEPTUS CUSTODES') && kw(u, 'TERMINATOR') && u.arrivedTurnNo === (g.turnNo || 0) && canStrat(g, p, 'fury', u)) {
+      const need = Math.min(...g.units.filter(o => o.owner === q && onTable(o) && !o.merged).map(o => g.gap(u, o)), 99);
+      if (yes(g, p, { rule: 'strat', id: 'fury', unit: u, need })) { useStrat(g, p, 'fury', u, '+2 to its charge roll'); n += 2; }
+    }
+    /* The grenade is thrown at the start of the other player's Charge phase. Here that is the moment
+       the first charge of the phase is rolled: the thrower chooses among every enemy unit in reach
+       before any dice are seen, knowing only that one of them is about to charge. */
+    const sq = st(g, q);
+    if (sq && sq.gravAsked !== now(g)) {
+      sq.gravAsked = now(g);
+      const throwers = g.units.filter(o => o.owner === q && onTable(o) && !o.merged && kw(o, 'ADEPTUS CUSTODES') && !g.isEngaged(o) && canStrat(g, q, 'grav', o));
+      const options = [];
+      for (const e of g.units) {
+        if (e.owner !== p || !onTable(e) || e.merged || e.chargeRoll) continue;
+        const by = throwers.find(o => g.gap(o, e) <= 12 && g.hasLos(o, e));
+        if (by) options.push({ unit: e, by, need: Math.min(...g.units.filter(o => o.owner === q && onTable(o) && !o.merged).map(o => g.gap(e, o)), 99) });
+      }
+      const pick = options.length ? ask(g, q, { rule: 'strat', id: 'grav', options }) : null;
+      const hit = pick && options.find(o => o === pick || o.unit === pick);
+      if (hit) { useStrat(g, q, 'grav', hit.by, `${hit.unit.name} has -1 to its charge rolls this phase`); hit.unit.gravKey = now(g); }
+    }
+    if (u.gravKey === now(g)) n -= 1;
+    return n;
+  }
+  /** A charge move has ended. */
+  function onCharge(g, u, targets) {
+    if (!g.rules || !g.rules.full) return;
+    const p = u.owner;
+    if (kw(u, 'WAGON') && kw(u, 'ORKS') && canStrat(g, p, 'krunch', u)) {
+      const foes = g.engagedWith(u).filter(o => o.owner !== p && !o.battleShocked);
+      if (foes.length && yes(g, p, { rule: 'strat', id: 'krunch', unit: u, foes })) {
+        useStrat(g, p, 'krunch', u, 'every enemy unit it is engaged with tests for battle-shock at -1');
+        for (const o of foes) g.battleShockRoll(o, -1);
+      }
+    }
+    onMoveEnd(g, u);
+  }
+  /** A unit has ended a move: a snared objective it has come within range of goes off. */
+  function onMoveEnd(g, u) {
+    if (!g.rules || !g.rules.full || u.dead) return;
+    for (const o of g.objectives || []) {
+      if (o.snared == null || o.snared === u.owner || !o.area || !g.overlapsArea(u, o.area)) continue;
+      const r = d6(g); o.snared = null;
+      if (r < 2) { say(g, 1 - u.owner, `<b>Mortis Snares</b> — ${u.name} walks onto the snared objective: <span class="dice">D6 = ${r}</span>, nothing.`); continue; }
+      const n = d6(g);
+      say(g, 1 - u.owner, `<b>Mortis Snares</b> — ${u.name} walks onto the snared objective: <span class="dice">D6 = ${r}</span>, ${n} mortal wound${n === 1 ? '' : 's'}.`);
+      g.applyDamage(u, [], n);
+      if (u.dead) { g.say('kill', `<b>${u.name}</b> is destroyed!`); return; }
+    }
+  }
+  /** The end of a phase, before the engine moves on. */
+  function endPhase(g) {
+    if (!g.rules || !g.rules.full) return;
+    const p = g.activePlayer;
+    if (g.phase === 'movement') {
+      for (const u of g.units) {
+        if (u.owner !== p || !onTable(u) || u.merged || !(kw(u, 'PHOBOS') || kw(u, 'SCOUT SQUAD')) || big(u) || g.isEngaged(u)) continue;
+        const o = heldUnder(g, u).find(x => x.snared == null);
+        if (!o || !canStrat(g, p, 'snares', u)) continue;
+        if (yes(g, p, { rule: 'strat', id: 'snares', unit: u, objective: o })) { useStrat(g, p, 'snares', u, 'the objective it holds is snared'); o.snared = p; }
+        break;
+      }
+    }
+  }
+  /** A unit is about to fall back in good order: may the other player make it a desperate escape? */
+  function forceDesperate(g, u) {
+    if (!g.rules || !g.rules.full) return false;
+    const q = 1 - u.owner;
+    const b = g.engagedWith(u).find(o => o.owner === q && kw(o, 'BEAST SNAGGA') && canStrat(g, q, 'fink', o));
+    if (!b || !yes(g, q, { rule: 'strat', id: 'fink', unit: b, target: u })) return false;
+    useStrat(g, q, 'fink', b, `${u.name} must make a desperate escape`);
+    u.finkKey = now(g);
+    return true;
+  }
+  /** Hazard rolls beyond the usual, for a big thing dragged down as it runs. */
+  function extraHazards(g, u) {
+    if (!g.rules || u.finkKey !== now(g) || !big(u)) return null;
+    const n = g.engagedWith(u).filter(o => o.owner !== u.owner && kw(o, 'BEAST SNAGGA')).length;
+    return n ? { count: 3 * n, mod: u.battleShocked ? -1 : 0 } : null;
+  }
+  /** A unit falls back. */
+  function onFallBack(g, u) {
+    if (!g.rules || !g.rules.full) return;
+    const p = u.owner;
+    if (kw(u, 'ADEPTUS CUSTODES') && canStrat(g, p, 'spear', u) && yes(g, p, { rule: 'strat', id: 'spear', unit: u })) {
+      useStrat(g, p, 'spear', u, 'it may still shoot this turn'); u.spearTurn = g.turnNo || 0;
+    }
+  }
+  /** A unit has shot. A vehicle it shot at may answer. */
+  function afterShot(g, att, tgt) {
+    if (!g.rules || !g.rules.full || g.phase !== 'shooting' || g.activePlayer !== att.owner || !tgt || tgt.owner === att.owner) return;
+    if (att.dead || !onTable(tgt) || !kw(tgt, 'ADEPTUS ASTARTES') || !kw(tgt, 'VEHICLE') || g.isEngaged(tgt)) return;
+    const q = tgt.owner;
+    if (!canStrat(g, q, 'machine', tgt)) return;
+    const d = g.gap(tgt, att);
+    const weps = (tgt.def.weapons || []).filter(w => w.type === 'R' && (w.rng || 0) >= d && !(/one shot/i.test((w.kw || []).join(' ')) && tgt.oneShotUsed && tgt.oneShotUsed[w.n]));
+    if (!weps.length || !g.hasLos(tgt, att)) return;
+    const half = g.constructor.fxDamaged(tgt) <= 0.5;
+    if (!yes(g, q, { rule: 'strat', id: 'machine', unit: tgt, target: att, half, weapons: weps })) return;
+    useStrat(g, q, 'machine', tgt, `it shoots back at ${att.name}${half ? '' : ', snap shooting'}`);
+    const was = tgt.snapShooting;
+    tgt.snapShooting = !half;
+    g.resolveAttacks(tgt, att, weps, false);
+    tgt.snapShooting = was;
+  }
+
+  /* ---- 24.08 Deadly Demise -------------------------------------------------------------------
+     A destroyed model with the ability rolls a D6 once its passengers are out: on a 6 every unit
+     within 6" suffers the mortal wounds the ability names, rolled for each unit. Three stratagems
+     wait for this moment. The engine resolves it where the model falls, which is before any attacks
+     its killer has left; with one target those attacks have nothing to hit, so nothing is lost. */
+  const demiseOf = def => { for (const a of (def.abilities || [])) { const m = /deadly demise\s*(d?\d+(?:\s*\+\s*\d+)?)/i.exec(a.n || ''); if (m) return m[1].toLowerCase().replace(/\s+/g, ''); } return null; };
+  function rollX(g, X) {
+    const m = /^(d)?(\d+)(?:\+(\d+))?$/.exec(X);
+    if (!m) return 1;
+    const sides = +m[2], r = m[1] ? (sides === 3 ? Math.ceil(d6(g) / 2) : d6(g)) : sides;
+    return r + (m[3] ? +m[3] : 0);
+  }
+  function onDestroyed(g, u, fell) {
+    if (!g.rules || !g.rules.full) return;
+    for (const f of fell || []) if (f.def) { const X = demiseOf(f.def); if (X) demise(g, u, f.def, X, f.n); }
+  }
+  /** `slain` models of unit u, with datasheet def and Deadly Demise X, have just been destroyed. */
+  function demise(g, u, def, X, slain) {
+    const kw = (x, k) => (def.kw || []).includes(k);
+    const p = u.owner, around = r => g.units.filter(o => o !== u && !o.dead && o.deployed && !o.embarkedIn && !o.merged && g.gap(u, o) <= r);
+    for (let i = 0; i < slain; i++) {
+      if (u.dead && kw(u, 'ORKS') && kw(u, 'AIRCRAFT') && canStrat(g, p, 'headbutt', u)) {
+        const options = around(12).filter(o => o.owner !== p);
+        const pick = options.length ? ask(g, p, { rule: 'strat', id: 'headbutt', unit: u, options }) : null;
+        if (pick && options.includes(pick)) {
+          const dice = [0, 0, 0, 0, 0, 0, 0, 0].map(() => d6(g)), n = dice.filter(v => v >= 4).length;
+          useStrat(g, p, 'headbutt', u, `it comes down on ${pick.name}: <span class="dice">${dice.join(', ')}</span>, ${n} mortal wound${n === 1 ? '' : 's'}`);
+          if (n) { g.applyDamage(pick, [], n); if (pick.dead) g.say('kill', `<b>${pick.name}</b> is destroyed!`); }
+          continue;
+        }
+      }
+      const near = around(6);
+      let need = 6, bonus = 0, sure = false;
+      if (near.length && u.dead) {
+        if (kw(u, 'ADEPTUS ASTARTES') && kw(u, 'VEHICLE') && canStrat(g, p, 'animus', u) && yes(g, p, { rule: 'strat', id: 'animus', unit: u, near, X })) {
+          useStrat(g, p, 'animus', u, 'its Deadly Demise roll is a 6'); sure = true;
+        } else if (kw(u, 'IMPERIAL KNIGHTS') && canStrat(g, p, 'noble', u) && yes(g, p, { rule: 'strat', id: 'noble', unit: u, near, X })) {
+          useStrat(g, p, 'noble', u, 'its Deadly Demise goes off on a 4+'); need = 4; bonus = kw(u, 'ARMIGER') ? 1 : 0;
+        }
+      }
+      const r = sure ? 6 : d6(g);
+      g.rules.demise = g.rules.demise || { rolls: 0, blasts: 0 };
+      g.rules.demise.rolls++; if (r + bonus >= need) g.rules.demise.blasts++;
+      if (r + bonus < need) { g.say('p' + p, `<b>${u.name}</b> — Deadly Demise (24.08): <span class="dice">D6 = ${r}</span>, nothing.`); continue; }
+      g.say('p' + p, `<b>${u.name}</b> — Deadly Demise (24.08): <span class="dice">D6 = ${r}</span> — every unit within 6" suffers ${X.toUpperCase()} mortal wounds.`);
+      for (const o of near) {
+        if (o.dead) continue;
+        const n = rollX(g, X);
+        g.say('p' + p, `&nbsp;&nbsp;${o.name}: ${n} mortal wound${n === 1 ? '' : 's'}.`);
+        g.applyDamage(o, [], n);
+        if (o.dead) g.say('kill', `<b>${o.name}</b> is destroyed!`);
+      }
+    }
   }
   /** May the whole charge roll be made again if it reached nothing? */
   const chargeReroll = (g, u) => !!(g.rules && g.rules.full && has(u, 'blessings') && /battle-lust/i.test(text(u))) || !!(g.rules && has(u, 'waaagh') && det(g, u.owner, 'blitz brigade') && kw(u, 'WAGON'));
@@ -560,7 +754,7 @@ const ARMY_RULES = (() => {
     if (mode === 'fallback') return doctrine(g, u, 'tactical') || (det(g, u.owner, 'solar watch') && kw(u, 'ADEPTUS CUSTODES'));
     return false;
   }
-  const shootAfterFallBack = (g, u) => !!(g.rules && doctrine(g, u, 'tactical'));
+  const shootAfterFallBack = (g, u) => !!(g.rules && (doctrine(g, u, 'tactical') || (u.spearTurn != null && u.spearTurn === (g.turnNo || 0))));
   /** Does every ranged weapon the unit has count as an Assault weapon? */
   const assaultAll = (g, u) => !!(g.rules && (riled(g, u) || doctrine(g, u, 'devastator')));
   function moveBonus(g, u) {
@@ -579,7 +773,17 @@ const ARMY_RULES = (() => {
     return base ? Math.min(base, 5) : 5;
   }
   /** Feel No Pain against mortal wounds (0 = none). */
-  const fnpMortal = (g, u) => (g.rules && has(u, 'aegis')) ? 5 : 0;
+  function fnpMortal(g, u, n) {
+    if (!g.rules) return 0;
+    if (has(u, 'aegis')) return 5;
+    if (!g.rules.full || !kw(u, 'ADEPTUS ASTARTES')) return 0;
+    if (marked(g, u, 'spirits')) return 5;
+    if (canStrat(g, u.owner, 'spirits', u) && yes(g, u.owner, { rule: 'strat', id: 'spirits', unit: u, mortals: n || 1 })) {
+      useStrat(g, u.owner, 'spirits', u, 'Feel No Pain 5+ against mortal wounds this phase'); mark(g, u, 'spirits');
+      return 5;
+    }
+    return 0;
+  }
   /** A detachment that lets its infiltrators shoot and stay hidden: that option is always the one taken. */
   const keepsHidden = (g, u) => !!(g.rules && det(g, u.owner, 'phobos shadow force') && (kw(u, 'PHOBOS') || kw(u, 'SCOUT SQUAD')));
 
@@ -601,7 +805,21 @@ const ARMY_RULES = (() => {
       e('Frenzied Resilience', 'def', 'M', { state: 's:resil' }, { dmg: -1 });
       e('Possessed Lord', 'att', 'M', { state: 's:possessed', charWeapon: true }, { att: 3, grant: ['Devastating Wounds'] });
     }
+    if (r.chivalric) {
+      e('Strength from Exile', 'att', null, { state: 's:exile' }, { rrHit: 1, rrWound: 1 });
+      e('Survivor of Strife', 'def', 'R', { state: 's:survivor', sGtT: true }, { wound: -1 });
+    }
+    if (r.doctrines) {
+      e('Methodical Brutality', 'att', null, { state: 's:brutal' }, { grant: ['Sustained Hits 1'] });
+      e('Methodical Brutality', 'att', null, { state: 's:brutal' }, { wound: 1 }, ['VEHICLE']);
+      e('Strike from the Shadows', 'att', null, { state: 's:shadows' }, { str: 1, grant: ['Lethal Hits'] }, ['PHOBOS']);
+    }
+    if ((def.kw || []).includes('ADEPTUS CUSTODES')) {
+      e('Vigil Unending', 'def', null, { state: 's:vigil' }, { dmg: -1 }, ['TERMINATOR']);
+      e('Honoured Interred', 'att', null, { state: 's:interred' }, { rrHit: 1 });
+    }
     if (r.waaagh) {
+      e('Long, Uncontrolled Bursts', 'att', 'R', { state: 's:bursts', tgtKw: ['FLY'] }, { rrHit: 'all' });
       e('Skyborne Loons', 'att', 'R', { state: 'riled', det: 'flyboyz' }, { hit: 1 }, ['AIRCRAFT']);
       e('Skyborne Loons', 'att', 'R', { state: 'riled', det: 'flyboyz' }, { hit: 1 }, ['DEFFKOPTAS']);
     }
@@ -624,7 +842,12 @@ const ARMY_RULES = (() => {
     if (s[0] === 'b') return blessed(g, self, id);
     if (s[0] === 'k') return inKatah(g, self, id);
     if (s[0] === 'w') return !!(self.wrath && self.wrath.id === id && self.wrath.turn === (g.turnNo || 0) && self.wrath.phase === g.phase);
-    if (s[0] === 's') return marked(g, self, id);
+    if (s[0] === 's') {
+      if (id === 'exile') return marked(g, self, id) && alone(g, self);
+      if (id === 'vigil') return marked(g, self, id) && g.rules.attacker === self.vigilBy;
+      if (id === 'interred') return g.units.some(o => o.owner === self.owner && onTable(o) && marked(g, o, id) && (o === self || g.gap(self, o) <= 6));
+      return marked(g, self, id);
+    }
     return false;
   }
   /** Rules this file plays in full: an "approximated" stand-in for one of them in the army data is switched off. */
@@ -639,9 +862,30 @@ const ARMY_RULES = (() => {
   function onAttack(g, att, tgt, isMelee, opts) {
     if (!g.rules || (opts && opts.carnage)) return;
     const key = (g.turnNo || 0) + ':' + g.phase + ':' + (isMelee ? 'M' : 'R');
-    if (att.selKey === key) return;
-    att.selKey = key;
+    g.rules.attacker = att.uid;
+    if (att.selKey !== key) { att.selKey = key; selected(g, att, tgt, isMelee, key); }
+    // what the player being attacked may do is asked once for each unit this one attacks
+    if (tgt && tgt.owner !== att.owner && tgt.tgtKey !== key + ':' + att.uid) { tgt.tgtKey = key + ':' + att.uid; targeted(g, att, tgt, isMelee); }
+  }
+  /** The unit being attacked: its owner's stratagems that wait for "when an enemy unit targets". */
+  function targeted(g, att, tgt, isMelee) {
+    const q = tgt.owner, fight = isMelee && g.phase === 'fight', shot = !isMelee && g.phase === 'shooting' && g.activePlayer === att.owner;
+    if (fight && kw(tgt, 'WORLD EATERS') && canStrat(g, q, 'resil', tgt) && yes(g, q, { rule: 'strat', id: 'resil', unit: tgt, attacker: att })) {
+      useStrat(g, q, 'resil', tgt, `-1 Damage from ${att.name} and the rest this phase`); mark(g, tgt, 'resil');
+    }
+    if (shot && kw(tgt, 'IMPERIAL KNIGHTS') && canStrat(g, q, 'survivor', tgt) && yes(g, q, { rule: 'strat', id: 'survivor', unit: tgt, attacker: att })) {
+      useStrat(g, q, 'survivor', tgt, '-1 to wound for attacks stronger than it is tough, this phase'); mark(g, tgt, 'survivor');
+    }
+    if ((shot || fight) && kw(tgt, 'ADEPTUS CUSTODES') && kw(tgt, 'TERMINATOR') && canStrat(g, q, 'vigil', tgt) &&
+        yes(g, q, { rule: 'strat', id: 'vigil', unit: tgt, attacker: att, melee: isMelee })) {
+      useStrat(g, q, 'vigil', tgt, `-1 Damage until ${att.name} has attacked`); mark(g, tgt, 'vigil'); tgt.vigilBy = att.uid;
+    }
+  }
+  const alone = (g, u) => !g.units.some(o => o !== u && o.owner === u.owner && onTable(o) && !o.merged && g.gap(u, o) <= 9);
+  /** The unit selected to shoot or fight: stances, and its owner's stratagems for this moment. */
+  function selected(g, att, tgt, isMelee, key) {
     const p = att.owner, s = st(g, p);
+    const fight = isMelee && g.phase === 'fight', myShot = !isMelee && g.phase === 'shooting' && g.activePlayer === p;
     // a stance that waits for this moment
     if (att.readied && has(att, 'katah')) {
       if (isMelee && g.phase === 'fight') {
@@ -656,15 +900,32 @@ const ARMY_RULES = (() => {
       const id = ask(g, p, { rule: 'wrath', kind: 'select', unit: att, target: tgt, options: ['ap', 'cleave'] });
       att.wrath = { id: id === 'cleave' ? 'cleave' : 'ap', turn: g.turnNo || 0, phase: g.phase };
     }
-    if (isMelee && g.phase === 'fight' && kw(att, 'WORLD EATERS')) {
-      if (att.charged && canStrat(g, p, 'hack') && yes(g, p, { rule: 'strat', id: 'hack', unit: att, target: tgt })) { useStrat(g, p, 'hack', att, '+1 AP in melee this phase'); mark(g, att, 'hack'); }
-      if (kw(att, 'CHARACTER') && !kw(att, 'EPIC HERO') && canStrat(g, p, 'aspire') && yes(g, p, { rule: 'strat', id: 'aspire', unit: att, target: tgt })) {
+    const want = (id, unit, extra) => canStrat(g, p, id, unit) && yes(g, p, Object.assign({ rule: 'strat', id, unit, target: tgt }, extra));
+    if (fight && kw(att, 'WORLD EATERS')) {
+      if (att.charged && want('hack', att)) { useStrat(g, p, 'hack', att, '+1 AP in melee this phase'); mark(g, att, 'hack'); }
+      if (kw(att, 'CHARACTER') && !kw(att, 'EPIC HERO') && want('aspire', att)) {
         useStrat(g, p, 'aspire', att, "+1 Attack and +2 Strength on its character's weapons"); mark(g, att, 'aspire');
       }
     }
-    if (isMelee && g.phase === 'fight' && tgt && tgt.owner !== p && kw(tgt, 'WORLD EATERS') && canStrat(g, tgt.owner, 'resil') &&
-        yes(g, tgt.owner, { rule: 'strat', id: 'resil', unit: tgt, attacker: att })) {
-      useStrat(g, tgt.owner, 'resil', tgt, `-1 Damage from ${att.name} and the rest this phase`); mark(g, tgt, 'resil');
+    if ((fight || myShot) && tgt) {
+      if (kw(att, 'IMPERIAL KNIGHTS') && alone(g, att) && want('exile', att)) {
+        useStrat(g, p, 'exile', att, 're-roll hit rolls of 1 and wound rolls of 1 while no friend is within 9"'); mark(g, att, 'exile');
+      }
+      if (kw(att, 'ADEPTUS ASTARTES') && want('brutal', att)) {
+        useStrat(g, p, 'brutal', att, 'Sustained Hits 1' + (kw(att, 'VEHICLE') ? ' and +1 to wound' : '')); mark(g, att, 'brutal');
+      }
+      if (kw(att, 'PHOBOS') && g.isHidden(att) && want('shadows', att)) {
+        useStrat(g, p, 'shadows', att, '+1 Strength and Lethal Hits, from hiding'); mark(g, att, 'shadows');
+      }
+      if (kw(att, 'ADEPTUS CUSTODES') && !g.units.some(o => o.owner === p && marked(g, o, 'interred'))) {
+        const dread = g.units.filter(o => o.owner === p && onTable(o) && kw(o, 'DREADNOUGHT') && (o === att || g.gap(att, o) <= 6))[0];
+        if (dread && want('interred', dread, { attacker: att })) {
+          useStrat(g, p, 'interred', dread, 'Custodes within 6" re-roll hit rolls of 1 this phase'); mark(g, dread, 'interred');
+        }
+      }
+    }
+    if (myShot && tgt && kw(att, 'ORKS') && (kw(att, 'AIRCRAFT') || kw(att, 'DEFFKOPTAS')) && kw(tgt, 'FLY') && want('bursts', att)) {
+      useStrat(g, p, 'bursts', att, `re-roll hit rolls against ${tgt.name}, which can Fly`); mark(g, att, 'bursts');
     }
     // single re-rolls this activation carries
     const rr = { hit: 0, wound: 0, dmg: 0, any: 0, key };
@@ -702,6 +963,29 @@ const ARMY_RULES = (() => {
     'possessed lord': "once per battle at the start of a Fight phase: +3 Attacks and Devastating Wounds on the lord's weapons",
     'objective ravaged': 'an objective the unit stands on and its side holds is secured each Command phase',
     'icon of khorne': 'a Bloodshed point for each enemy unit destroyed, spent as an extra die on the next Blessings roll',
+    'strength from exile': '1 CP when a Knight with no friend within 9" is selected to shoot or fight: re-roll hit rolls of 1 and wound rolls of 1',
+    'survivor of strife': '1 CP when a Knight is shot at: -1 to wound for attacks whose Strength beats its Toughness',
+    'full tilt': '1 CP when a Knight advances: 6" with no roll, or 9" for an Armiger or a Destrier',
+    'noble sacrifice': '1 CP when a Knight is destroyed: its Deadly Demise goes off on a 4+, an Armiger on a 3+',
+    'methodical brutality': '1 CP when a unit is selected to shoot or fight: Sustained Hits 1, and +1 to wound for a Vehicle',
+    'spirits of iron': '1 CP when a unit suffers mortal wounds: Feel No Pain 5+ against them this phase',
+    'vengeful animus': '1 CP when a Vehicle is destroyed: its Deadly Demise roll is a 6',
+    'power of the machine spirit': '1 CP after an enemy unit has shot an unengaged Vehicle: it shoots back, snap shooting unless at half strength',
+    'strike from the shadows': '1 CP when a hidden Phobos unit is selected to shoot or fight: +1 Strength and Lethal Hits',
+    'mortis snares': '1 CP at the end of the Movement phase: a held objective is snared, and the next enemy unit to end a move on it takes D6 mortal wounds on a 2+',
+    'vigil unending': '2 CP when a Terminator unit is targeted: -1 Damage until that attacker has finished',
+    'fury of the emperor': '1 CP when a Terminator unit that arrived this turn rolls to charge: +2',
+    'honoured interred': '1 CP in the Shooting or Fight phase: Custodes within 6" of one Dreadnought re-roll hit rolls of 1',
+    "at spear's length": '1 CP when a unit falls back: it may still shoot',
+    'gravimetric grenade': "1 CP in the other player's Charge phase: one enemy unit within 12\" has -1 to charge (chosen as the first charge is rolled)",
+    'long, uncontrolled bursts': '1 CP when a plane is selected to shoot something that can Fly: re-roll hit rolls',
+    "flyin' headbutt": '1 CP when a plane is destroyed: eight dice at one enemy unit within 12", a mortal wound for each 4+, in place of Deadly Demise',
+    'impending krunch': '1 CP when a Wagon ends a charge: every enemy unit it is engaged with tests for battle-shock at -1',
+    "where d'ya fink you're going?": '1 CP when an enemy unit falls back from a Beast Snagga unit: it must make a desperate escape, with extra hazard rolls for a Monster or Vehicle',
+    'deadly demise 1': "on a 6 when the model is destroyed, every unit within 6\" suffers that many mortal wounds (24.08)",
+    'deadly demise d3': "on a 6 when the model is destroyed, every unit within 6\" suffers that many mortal wounds (24.08)",
+    'deadly demise d6': "on a 6 when the model is destroyed, every unit within 6\" suffers that many mortal wounds (24.08)",
+    'deadly demise d6+2': "on a 6 when the model is destroyed, every unit within 6\" suffers that many mortal wounds (24.08)",
     'strategic commander': '+1 CP at the start of each battle round while the Warlord with it is not destroyed',
     'da boss': '+1 CP at the start of each battle round while the Warlord with it is not destroyed',
     'aquila commander': '+1 CP at the start of each battle round while the Warlord with it is not destroyed',
@@ -761,12 +1045,16 @@ const ARMY_RULES = (() => {
     if (q.rule === 'wrath') return 'ap';
     if (q.rule === 'blessings' && q.kind === 'one') return ['warpblades', 'excellence', 'decapitating', 'carnage', 'bloodlust', 'invigoration'].find(id => q.options.includes(id)) || null;
     if (q.rule === 'ability') return true;                       // free, so used at the first chance
-    if (q.rule === 'strat') return (g.cp[p] || 0) >= 2 + (q.id === 'resil' ? 1 : 0);   // and keep a point back for a re-roll
+    if (q.rule === 'strat') {                                    // and keep a point back for a re-roll
+      const can = (g.cp[p] || 0) >= 1 + STRATS[q.id].cp;
+      return q.options ? (can ? q.options[0] : null) : can;
+    }
     return null;
   }
 
   const api = {
     STRATS, WARLORD_CP, warlordOf, init, beginBattle, startRound, startTurn, endTurn, endRound, onKill, startFight, onAttack, rerolls, carnage,
+    onDestroyed, onCharge, onMoveEnd, endPhase, forceDesperate, extraHazards, onFallBack, afterShot,
     advanceRoll, chargeBonus, chargeReroll, chargeAfter, shootAfterFallBack, assaultAll, moveBonus, pileMax, ocBonus, ldBonus,
     inv, fnpMortal, keepsHidden, fx, holds, plays, has, riled, rilers, rile, useKatah, inKatah, blessed, quality, doctrine,
     blessingOptions, payable, summary, ask, fallback,

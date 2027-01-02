@@ -2038,7 +2038,7 @@ class Game {
    * Escape and 24.35 MOBILE both demand a roll mid-turn, and a second copy of
    * the Synapse and Mob Rule handling would have drifted from this one.
    */
-  battleShockRoll(u) {
+  battleShockRoll(u, mod) {
     const p = u.owner;
     // 15.04 Insane Bravery — declared before the roll, so it lands here
     if (u.autoPassShock) {
@@ -2054,14 +2054,14 @@ class Game {
       this.say('p' + p, `<b>${u.name}</b> is within Synapse — auto-pass.`);
       return false;
     }
-    const a = d6(this.rand), b = d6(this.rand), tot = a + b;
+    const a = d6(this.rand), b = d6(this.rand), tot = a + b + (mod || 0);
     // Mob Rule lowers the number the roll has to reach, because Ld is a target
     // number (01.06). Adding to it, which is what this did, made a bigger mob
     // break MORE often.
     const mob = u.def.abilities.some(x => /Mob Rule/i.test(x.n)) ? Math.min(2, Math.floor(u.models / 5)) : 0;
     const ld = Math.max(2, u.def.ld - mob - (this.rules ? ARMY_RULES.ldBonus(this, u) : 0));
     u.battleShocked = tot < ld;
-    this.say('p' + p, `<b>${u.name}</b> Battle-shock: <span class="dice">${a}+${b}=${tot} vs Ld ${ld}+</span> — ${u.battleShocked ? '<b>SHAKEN</b>' : 'holds'}`);
+    this.say('p' + p, `<b>${u.name}</b> Battle-shock: <span class="dice">${a}+${b}${mod ? (mod > 0 ? '+' : '') + mod : ''}=${tot} vs Ld ${ld}+</span> — ${u.battleShocked ? '<b>SHAKEN</b>' : 'holds'}`);
     return u.battleShocked;
   }
 
@@ -2072,12 +2072,12 @@ class Game {
    * model" is the model COUNT, and the mortal wounds land through the ordinary
    * allocation groups, so a squad loses its rank and file first.
    */
-  hazardRolls(u, count) {
+  hazardRolls(u, count, mod) {
     const many = u.def.kw.includes('MONSTER') || u.def.kw.includes('VEHICLE');
     const rolls = [];
     let mortal = 0;
     for (let i = 0; i < (count == null ? u.models : count); i++) {
-      const r = d6(this.rand);
+      const r = d6(this.rand) + (mod || 0);
       rolls.push(r);
       if (r <= 2) mortal += many ? 3 : 1;
     }
@@ -2097,6 +2097,7 @@ class Game {
   nextPhase() {
     if (this.gameOver) return;
     if (this.phase === 'deploy') return;
+    if (this.rules) ARMY_RULES.endPhase(this);
     this.scoreObjectives();          // 14.02 — determined at the end of EACH phase
     this.applySecuring();            // 14.03
     // most primaries score at the end of the Command phase; the fifth battle
@@ -2529,9 +2530,14 @@ class Game {
        destination is validated, because an illegal move was never made and
        must not cost anything. */
     const wasShocked = u.battleShocked;
+    if (mode === 'fallback' && this.rules) {
+      if (escape === 'ordered' && ARMY_RULES.forceDesperate(this, u)) escape = 'desperate';
+      ARMY_RULES.onFallBack(this, u);
+    }
     if (escape === 'desperate') {
       this.say('p' + u.owner, `<b>${u.name}</b> makes a Desperate Escape (09.07).`);
       this.hazardRolls(u);
+      if (this.rules && !u.dead) { const extra = ARMY_RULES.extraHazards(this, u); if (extra) this.hazardRolls(u, extra.count, extra.mod); }
       if (u.dead) { u.moveMode = mode; u.movedDist = 0; this.endMobileMove(u); u.skies = false; return null; }
     }
 
@@ -2553,6 +2559,7 @@ class Game {
       (roll ? ` <span class="dice">(Advance D6=${roll})</span>` : ''));
     // 09.07 AFTER MOVING — a steady unit that chose Desperate Escape tests nerve
     if (escape === 'desperate' && !wasShocked) this.battleShockRoll(u);
+    if (this.rules) ARMY_RULES.onMoveEnd(this, u);
     this.endMobileMove(u);           // 24.35 — the D6 is rolled when the move ends
     u.skies = false;                 // 21.03 — declared per move
     return null;
@@ -3872,6 +3879,7 @@ class Game {
     u.deployed = true; u.inReserve = false;
     u.everIngressed = true;            // 20.04 — the exception to the round-3 cull
     u.arrivedThisTurn = true;          // 20.04 — no other move until the Charge phase
+    u.arrivedTurnNo = this.turnNo || 0;
     u.moveMode = 'stationary'; u.movedDist = 0;
     this.say('p' + u.owner, `<b>${u.name}</b> arrives from reserves${this.canDeepStrike(u) ? ' by Deep Strike' : ''}.`);
     return null;
@@ -4782,6 +4790,7 @@ class Game {
     }
     // a unit whose slain may strike before they fall
     if (this.rules && isMelee && report.slain) ARMY_RULES.carnage(this, att, tgt, report.slain, opts);
+    if (this.rules && !isMelee) ARMY_RULES.afterShot(this, att, tgt);
     return report;
   }
 
@@ -4792,6 +4801,7 @@ class Game {
    */
   applyDamage(u, dmgRolls, mortal, group) {
     Game.ensureGroups(u);
+    const stood = this.rules ? u.groups.map(g => g.n) : null;      // models standing in each group, for 24.08
     let slain = 0;
     const fnp = u.def.fnp || 0;
     for (const raw of dmgRolls) {
@@ -4807,7 +4817,7 @@ class Game {
     if (mortal) {
       let m = mortal;
       if (this.rules) {
-        const f = Math.min(ARMY_RULES.fnpMortal(this, u) || 7, fnp || 7);
+        const f = Math.min(ARMY_RULES.fnpMortal(this, u, m) || 7, fnp || 7);
         if (f <= 6) { let kept = 0; for (let i = 0; i < m; i++) if (d6(this.rand) < f) kept++; m = kept; }
       }
       while (m > 0 && !u.dead) {
@@ -4822,6 +4832,13 @@ class Game {
        removed. This is the only place a unit dies of damage, and syncUnit is
        static, so the hook belongs here rather than there. */
     if (u.dead && u.cargo && u.cargo.length) this.emergencyDisembark(u);
+    // 24.08 — after any emergency disembark, a destroyed model with Deadly Demise rolls for it
+    if (this.rules && slain) {
+      // a leader's models are their own group and keep their own datasheet
+      const fell = u.groups.map((g, i) => ({ n: stood[i] - g.n, g })).filter(x => x.n > 0).map(x => ({
+        n: x.n, def: x.g.fromLeader ? ((u.leaders || []).find(l => l.uid === x.g.fromLeader) || {}).def : (u.baseDef || u.def) }));
+      ARMY_RULES.onDestroyed(this, u, fell);
+    }
     // 19.04 — and a leader whose last model has fallen stops granting anything
     this.refreshAttached(u);
     return { slain };
@@ -4974,6 +4991,7 @@ class Game {
     this.say('p' + u.owner,
       `<b>${u.name}</b> charges ${targets.map(x => x.name).join(', ')} — `
       + `<span class="dice">${roll}" covers ${need.toFixed(1)}"</span> — <b>SUCCESS</b>`);
+    if (this.rules) ARMY_RULES.onCharge(this, u, targets);
     return { ok: true, roll, need, a: u.chargeDice[0], b: u.chargeDice[1] };
   }
 
