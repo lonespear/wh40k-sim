@@ -3296,3 +3296,24 @@ The full table will be re-run when the sequence work stops changing the game.
   errors.
 
 53 fast suites pass.
+
+### A move in the other player's turn
+
+- **The engine had no way for a unit to move in the enemy's Movement phase.** `reactionMove`
+  is that: the distance is rolled first, the unit goes toward a named point as far as the roll
+  allows, it must be unengaged before and after, and the engine refuses it to the player whose
+  turn it is. It is only ever made from inside the enemy's own move, so it rides on that move's
+  line of the tape and replays with it.
+- **Loping Speed is played with it**, as the December army data words it: an enemy unit ends a
+  move within 8" of an unengaged unit that has the rule, and that unit may make a Normal move of
+  up to D6". Its owner is asked where to: away from the unit that moved, toward the nearest
+  objective it is not on, toward the unit that moved, or not at all. The AI stays put on an
+  objective, keeps its distance from a unit that fights, and otherwise takes an objective in
+  reach. A charge move does not set it off.
+- Seven assertions in `tests/detstratrun.js`; the tape test's army now carries the rule.
+- **Not played, and why:** the transport's rule that lets its passengers get out in the enemy's
+  Movement phase. The army data here has the wording from before December and the update
+  reworded it; it is not in until the current text has been read. The nine stratagems of the
+  other lists that move a unit in the enemy's turn are likewise still out.
+
+53 fast suites pass.

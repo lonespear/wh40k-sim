@@ -691,6 +691,35 @@ const ARMY_RULES = (() => {
   /** A unit has ended a move: a snared objective it has come within range of goes off. */
   function onMoveEnd(g, u) {
     if (!g.rules || !g.rules.full || u.dead) return;
+    snared(g, u);
+    if (!u.dead && g.phase === 'movement' && u.owner === g.activePlayer) reactions(g, u);
+  }
+  /* An enemy unit has ended a move in its own Movement phase: units that may answer it with a move.
+     Loping Speed, as the army data words it: unengaged and within 8" of where the enemy ended, a
+     Normal move of up to D6". The owner says where to; the engine rolls and moves. */
+  function reactions(g, u) {
+    const q = 1 - u.owner;
+    for (const r of g.units) {
+      if (r.owner !== q || !onTable(r) || r.merged || !named(r, 'loping speed') || g.isEngaged(r) || g.gap(r, u) > 8) continue;
+      const options = [];
+      const dx = r.x - u.x, dy = r.y - u.y, n = Math.hypot(dx, dy) || 1;
+      options.push({ name: 'away from ' + u.name, kind: 'away', x: r.x + dx / n * 6, y: r.y + dy / n * 6 });
+      let near = null;
+      for (const o of g.objectives || []) {
+        if (o.razed || !o.area || g.overlapsArea(r, o.area)) continue;
+        const d = Math.hypot(o.x - r.x, o.y - r.y);
+        if (d <= 9 && (!near || d < near.d)) near = { d, o };
+      }
+      if (near) options.push({ name: 'toward the nearest objective', kind: 'objective', x: near.o.x, y: near.o.y });
+      options.push({ name: 'toward ' + u.name, kind: 'toward', x: u.x, y: u.y });
+      const pick = ask(g, q, { rule: 'ability', id: 'loping', unit: r, mover: u, options, onObjective: (g.objectives || []).some(o => !o.razed && o.area && g.overlapsArea(r, o.area)) });
+      if (!pick || !options.includes(pick)) continue;
+      say(g, q, `<b>Loping Speed</b> — ${r.name} answers ${u.name}'s move.`);
+      if (!g.reactionMove(r, pick.x, pick.y, 'D6')) snared(g, r);
+    }
+  }
+  /** A unit has ended a move: a snared objective it has come within range of goes off. */
+  function snared(g, u) {
     for (const o of g.objectives || []) {
       if (o.snared == null || o.snared === u.owner || !o.area || !g.overlapsArea(u, o.area)) continue;
       const r = d6(g); o.snared = null;
@@ -1159,6 +1188,7 @@ const ARMY_RULES = (() => {
     'scorn the witch': '1 CP when a champion\'s unit suffers mortal wounds: Feel No Pain 4+ against them this phase',
     'punish the craven': "1 CP when an enemy unit falls back from a champion's unit: it must make a desperate escape, at -1 to its hazard rolls if battle-shocked",
     'aggressive advance': 'the unit the lord leads has a Move of 10" (moving through terrain is not played)',
+    'loping speed': 'answers an enemy move that ends within 8" with a D6" move of its own, in the enemy\'s Movement phase, if it is not in combat',
     'the betrayer': 'at the end of its own Charge phase, unengaged and with a bodyguard left: a Leadership roll, and a bodyguard model destroyed if it fails',
     'berzerker frenzy': 'the first time the model is destroyed it is set back up at the end of the phase on a 2+, with 3 wounds',
     'rage eternal': 'one destroyed bodyguard model returns to the unit each Command phase while the lord leads it',

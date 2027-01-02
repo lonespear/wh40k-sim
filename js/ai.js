@@ -1509,6 +1509,13 @@ const AI = (() => {
       const by = q.options.slice().sort((a, b) => near(a) - near(b));
       return (q.duty === 'errant' ? by[by.length - 1] : by[0]) || null;
     }
+    if (q.id === 'loping') {                     // a screen keeps its distance, unless it is holding something
+      if (q.onObjective) return null;
+      const m = q.mover, melee = (m.def.weapons || []).some(w => w.type === 'M' && avgDice(w.a) * Math.max(1, m.models || 1) >= 5);
+      const find = k => q.options.find(o => o.kind === k) || null;
+      if (melee) return find('away');
+      return find('objective');
+    }
     if (q.id === 'unleash')                      // free: the newcomer with the most to lose
       return q.options.slice().sort((a, b) => (bigPrize(b) ? 1 : 0) - (bigPrize(a) ? 1 : 0) || woundsLeft(b) - woundsLeft(a))[0] || null;
     if (q.id === 'possessed') {                  // once a battle: on the first fight against something worth it

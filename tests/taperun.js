@@ -51,7 +51,7 @@ FACTIONS.__tpA = [
   D({ id: 'ta1', name: 'Zerks', kw: WE.concat('KHORNE BERZERKERS'), abilities: [BK, A('Blood Surge')] }),
   D({ id: 'ta2', name: 'More Zerks', kw: WE.concat('KHORNE BERZERKERS'), abilities: [BK] }),
   D({ id: 'ta3', name: 'Champion', models: 1, w: 6, kw: WE.concat('CHARACTER'), abilities: [BK, A('Possessed Lord')] }),
-  D({ id: 'ta4', name: 'Pack', models: 3, w: 3, m: 9, kw: WE, abilities: [BK] }),
+  D({ id: 'ta4', name: 'Pack', models: 3, w: 3, m: 9, kw: WE, abilities: [BK, A('Loping Speed')] }),
   D({ id: 'ta5', name: 'Engine', models: 1, w: 14, t: 10, base: 120, m: 8, role: 'Vehicle', kw: ['VEHICLE', 'WORLD EATERS'],
       weapons: [BIG, AXE], abilities: [BK, A('Deadly Demise D3')] }),
 ];

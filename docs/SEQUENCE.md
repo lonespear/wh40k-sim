@@ -122,10 +122,12 @@ hidden by a setting.
 - **Attacker and Defender are not rolled for**, and neither player chooses a zone.
 - **The defender does not choose the order of allocation groups (05.03).** The engine does:
   wounded first, characters last.
-- **The AI shoots each unit at one target.** The engine resolves split fire; the AI does not
-  ask for it. The same is true of a melee unit's attacks (04.02).
-- **Moves in the other player's turn** from datasheets and detachment stratagems are not played:
-  two of Chop's, nine of the other lists'.
+- **The AI splits a unit's fire only when it must.** A weapon that cannot reach the unit's
+  chosen target takes another (10.02); weapons that can reach it all fire at it. A melee unit's
+  attacks all go into one target (04.02).
+- **Moves in the other player's turn** are played for one rule (a unit that lopes off up to D6"
+  when an enemy ends a move within 8"; `reactionMove`). Not played: passengers getting out of a
+  transport in the enemy's Movement phase, and nine stratagems of the other lists.
 - **A bent move has one corner** when the AI makes it. The engine takes up to four.
 - **The AI does not know what it has not been told**: it walks into a snared objective and
   stands next to a vehicle it is about to destroy.

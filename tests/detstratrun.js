@@ -330,6 +330,36 @@ console.log('== a lord who brings his own back; a champion who kills his own, an
   g.cp[0] = 0; g.applyDamage(h, [99], 0, kg);
   ok(R.moveBonus(g, h) === 0, 'until the rider falls');
 }
+console.log('== a move in the other player\'s Movement phase ==');
+{
+  const HOUND = D({ id: 'hd', name: 'Hounds', models: 5, m: 9, weapons: [AXE], kw: WE, abilities: [BK, A('Loping Speed')] });
+  const WALKER = D({ id: 'wk', name: 'Walker', models: 5, m: 6, weapons: [AXE, FIST] });
+  const mk = (rules, chooser) => {
+    const g = game([HOUND], [WALKER, FOE], { rules, chooser });
+    const h = unit(g, 'Hounds', 0), w = unit(g, 'Walker', 1), f = unit(g, 'Foe', 1);
+    put(h, 30, 20); put(w, 30, 34); put(f, 55, 40);
+    g.activePlayer = 1; g.phase = 'movement'; g.turnNo = 3; g.stratTargets = {};
+    g.units.forEach(u => { u.moveMode = null; u.advanceRoll = 0; u.arrivedThisTurn = false; });
+    return { g, h, w, f };
+  };
+  const first = (gg, p, q) => q.options ? q.options[0] : true;
+  let x = mk('full', first); dice(x.g, 4);
+  ok(x.g.tryMove(x.w, 30, 28, 'normal') === null, 'an enemy unit moves to within 8" of the hounds');
+  ok(Math.abs(x.h.y - 16) < 0.01 && Math.abs(x.h.x - 30) < 0.01, 'Loping Speed: they make a Normal move of D6" away from it, and a 4 is 4"', `${x.h.x.toFixed(2)}, ${x.h.y.toFixed(2)}`);
+  x = mk('full', first); dice(x.g, 4);
+  x.g.tryMove(x.f, 55, 34, 'normal');
+  ok(x.h.y === 20, 'an enemy unit that ends its move further off than 8" sets nothing off');
+  x = mk('full', first); put(x.f, 30, 17.6); dice(x.g, 4);
+  x.g.tryMove(x.w, 30, 28, 'normal');
+  ok(x.h.y === 20, 'engaged, the hounds cannot make the move');
+  x = mk(true, first); dice(x.g, 4);
+  x.g.tryMove(x.w, 30, 28, 'normal');
+  ok(x.h.y === 20, 'below the second level of army rules it is not played');
+  x = mk('full', (gg, p, q) => AI.ruleChoice(gg, p, q));
+  ok(typeof x.g.reactionMove(x.w, 30, 30, 'D6') === 'string', 'the engine refuses such a move to the player whose turn it is');
+  dice(x.g, 3); x.g.tryMove(x.w, 30, 28, 'normal');
+  ok(Math.abs(x.h.y - 17) < 0.01, 'the AI\'s answer to a fighting unit closing in is to keep its distance', x.h.y.toFixed(2));
+}
 console.log('== a war engine that answers an arrival; the primarch\'s aura ==');
 {
   const g = game([ENGINE], [SOFT, FOE], { chooser: (gg, p, q) => q.options ? q.options[0] : true });

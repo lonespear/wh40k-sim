@@ -2438,6 +2438,32 @@ class Game {
     }
   }
 
+  /* ---------------- a move in the other player's turn ----------------
+     A Normal move a rule grants in the opponent's Movement phase (a unit that lopes off as the
+     enemy closes). The distance is rolled first; the unit then goes toward (x, y) as far as the
+     roll allows. 09.05 applies: unengaged before, and unengaged after. It is only ever made from
+     inside the enemy's own move, so it rides on that move's line of the tape. */
+  reactionMove(u, x, y, dice) {
+    if (!u || u.dead || !u.deployed || u.embarkedIn) return 'that unit is not on the battlefield';
+    if (this.phase !== 'movement' || u.owner === this.activePlayer) return "only in the other player's Movement phase";
+    if (this.isEngaged(u)) return 'engaged units cannot make a Normal move';
+    const roll = dice === 'D6' ? d6(this.rand) : Math.max(0, +dice || 0);
+    const d = dist(u, { x, y });
+    if (d < 0.01 || roll <= 0) return 'nowhere to go';
+    for (const f of [1, 0.8, 0.6, 0.4]) {
+      const k = Math.min(1, (roll * f) / d), tx = u.x + (x - u.x) * k, ty = u.y + (y - u.y) * k;
+      if (this.canStandAt(u, tx, ty)) continue;
+      if (this.pathCrossesDense(u, u.x, u.y, tx, ty) || this.pathCrossesEnemy(u, u.x, u.y, tx, ty, { mode: 'normal' })) continue;
+      const ox = u.x, oy = u.y;
+      u.x = tx; u.y = ty;
+      if (this.isEngaged(u)) { u.x = ox; u.y = oy; continue; }
+      this.say('p' + u.owner, `<b>${u.name}</b> moves ${Math.hypot(tx - ox, ty - oy).toFixed(1)}" in the enemy's Movement phase <span class="dice">(D6 = ${roll})</span>.`);
+      return null;
+    }
+    this.say('p' + u.owner, `<b>${u.name}</b> rolls a ${roll} to move in the enemy's Movement phase and finds nowhere to go.`);
+    return 'no legal move';
+  }
+
   /* ---------------- an army's own actions ----------------
      Two things a player does with an army rule are not part of any engine call: riling units up
      (Orks) and entering a ka'tah before a move (Custodes). They go through the engine so that the
