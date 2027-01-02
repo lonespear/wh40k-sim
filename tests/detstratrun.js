@@ -46,7 +46,7 @@ const BOTH = ['Berzerker Warband', 'Vessels of Wrath'];
 function game(mine, theirs, o) {
   o = o || {};
   FACTIONS.__stA = mine; FACTIONS.__stB = theirs;
-  const army = (f, defs, det) => ({ name: f, faction: f, detachments: det || [], units: defs.map(d => ({ defId: d.id, name: d.name })) });
+  const army = (f, defs, det) => ({ name: f, faction: f, detachments: det || [], units: defs.map((d, i) => Object.assign({ defId: d.id, name: d.name }, (o.leads && f === '__stA' && o.leads[i] != null) ? { leads: [o.leads[i]] } : {})) });
   const g = new Game({ size: 2000, rounds: 5, seed: o.seed || 5, missionId: MISSIONS[0].id, deployId: DEPLOYMENTS[0].id, layoutId: TERRAIN_LAYOUTS[0].id,
                        armies: [army('__stA', mine, o.detA === undefined ? BOTH : o.detA), army('__stB', theirs, o.detB)], armyRules: o.rules === undefined ? 'full' : o.rules });
   g.ruleChooser = o.chooser || ((gg, p, q) => (q.rule === 'strat' || q.rule === 'ability') ? true : undefined);
@@ -212,6 +212,133 @@ console.log('== off, defaults, and a saved battle ==');
   ok(back.turnNo === 3, '  because it comes back knowing how many turns have been played', back.turnNo);
   ok(Object.keys(R.STRATS).every(k => /CP/.test(R.played(R.STRATS[k].n) || '')) && /once per battle/.test(R.played('Archslaughterer') || ''),
      'the rules checklist lists each of them as played');
+}
+
+/* ============================================ the rest of the two detachments, and five datasheets */
+console.log('== mortal wounds shrugged off; a fall back made desperate; an advance that still charges; a longer surge ==');
+const wounds = u => Game.ensureGroups(u).reduce((s, x) => s + Math.max(0, (x.n - 1) * x.w + x.cur), 0);
+const dice = (g, v) => { g.rand = () => (v - 0.5) / 6; };
+const at = (g, p, phase, turn) => { g.activePlayer = p; g.phase = phase; if (turn != null) g.turnNo = turn; g.stratTargets = {}; };
+const KB = ['INFANTRY', 'WORLD EATERS', 'KHORNE BERZERKERS'];
+const BZ    = D({ id: 'bz', name: 'Berzerkers', models: 10, weapons: [AXE], kw: KB, abilities: [BK, A('Blood Surge')] });
+const KHARN = D({ id: 'kh', name: 'Betrayer', models: 1, w: 5, weapons: [AXE], kw: WE.concat('CHARACTER', 'EPIC HERO'),
+                  abilities: [BK, A('Leader'), A('The Betrayer'), A('Berzerker Frenzy')] });
+const BOUND = D({ id: 'sb', name: 'Bound Lord', models: 1, w: 6, weapons: [AXE], kw: WE.concat('CHARACTER'), abilities: [BK, A('Leader'), A('Rage Eternal')] });
+const PACK  = D({ id: 'pk', name: 'Pack', models: 3, w: 3, weapons: [AXE], kw: WE, abilities: [BK] });
+const CANNON = { n: 'Cannon', type: 'R', rng: 36, a: '6', sk: 3, s: 8, ap: 2, d: '2', kw: [] };
+const ENGINE = D({ id: 'en', name: 'Engine', models: 1, w: 14, t: 10, base: 120, kw: ['VEHICLE', 'WORLD EATERS'], weapons: [CANNON, AXE], abilities: [BK, A('Unleash Wrath')] });
+const PRIMARCH = D({ id: 'pr', name: 'Primarch', models: 1, w: 16, weapons: [AXE], kw: ['MONSTER', 'WORLD EATERS', 'CHARACTER', 'EPIC HERO'],
+                     abilities: [BK, A('Wrathful Presence'), A('Driven by Ultimate Rage (Aura)')] });
+const SOFT = D({ id: 'sf', name: 'Soft', models: 10, sv: 6, weapons: [FIST] });
+{
+  const g = game([LORD, HERO], [FOE]);
+  const l = unit(g, 'Lord', 0), h = unit(g, 'Epic', 0);
+  at(g, 1, 'shooting', 3); dice(g, 4);
+  const w0 = wounds(l); g.applyDamage(l, [], 3);
+  ok(g.cp[0] === 2 && wounds(l) === w0, 'Scorn the Witch: 1 CP and a champion shrugs off mortal wounds on a 4', w0 - wounds(l));
+  const e0 = wounds(h); g.applyDamage(h, [], 3);
+  ok(g.cp[0] === 2 && wounds(h) === e0 - 3, 'an Epic Hero is not offered it');
+}
+{
+  const g = game([LORD, ZERK], [FOE, BRUTE]);
+  const l = unit(g, 'Lord', 0), z = unit(g, 'Zerks', 0), f = unit(g, 'Foe', 1), b = unit(g, 'Brute', 1);
+  put(l, 20, 20); put(f, 22.5, 20); put(z, 20, 34); put(b, 22.5, 34); at(g, 1, 'movement', 3);
+  ok(!R.forceDesperate(g, b, 'ordered') && g.cp[0] === 3, 'a unit falling back from plain Berzerkers goes in good order');
+  ok(R.forceDesperate(g, f, 'ordered') && g.cp[0] === 2, 'Punish the Craven: from a champion it must make a desperate escape, 1 CP');
+  ok(R.hazardMod(g, f) === 0, 'steady, its hazard rolls are not modified');
+  f.battleShocked = true;
+  ok(R.hazardMod(g, f) === -1, 'battle-shocked, they are at -1');
+}
+{
+  const g = game([BZ], [FOE]);
+  const z = unit(g, 'Berzerkers', 0), f = unit(g, 'Foe', 1);
+  put(z, 10, 20); put(f, 28, 20); at(g, 0, 'movement', 2);
+  ok(!R.chargeAfter(g, z, 'advance') && R.freeAdvance(g, z), 'Berzerkers that advance cannot charge, but a stratagem is there to be had');
+  R.advanceRoll(g, z, 3);
+  ok(g.cp[0] === 2 && R.chargeAfter(g, z, 'advance'), 'Apoplectic Frenzy: 1 CP as they advance and they may still charge');
+  g.turnNo = 4;
+  ok(!R.chargeAfter(g, z, 'advance'), 'this turn only');
+  at(g, 0, 'shooting', 4);
+  ok(R.surgeFlat(g, z, f) === 0, 'no fixed surge in their own turn');
+  at(g, 1, 'shooting', 5);
+  ok(R.surgeFlat(g, z, f) === 8 && g.cp[0] === 1, "Berzerker's Wrath: in the other player's Shooting phase the surge is 8\", 1 CP");
+  ok(R.surgeFlat(g, z, f) === 0, 'once a phase');
+}
+console.log('== a lord who brings his own back; a champion who kills his own, and gets back up ==');
+{
+  const g = game([PACK, BOUND], [FOE], { leads: { 1: 0 } });
+  const h = g.units.find(u => u.owner === 0 && !u.merged);
+  ok(h.models === 4, 'a lord joins a pack of three');
+  g.cp[0] = 0; g.applyDamage(h, [], 6); g.cp[0] = 3;
+  ok(h.models === 2, 'two of the pack fall');
+  at(g, 0, 'command', 2); R.startTurn(g, 0);
+  ok(h.models === 3, 'Rage Eternal: one returns in the Command phase');
+  R.startTurn(g, 0); R.startTurn(g, 0);
+  ok(h.models === 4, 'and never more than it started with');
+}
+{
+  const g = game([BZ, KHARN], [FOE], { leads: { 1: 0 } });
+  const h = g.units.find(u => u.owner === 0 && !u.merged), f = unit(g, 'Foe', 1);
+  put(h, 20, 20); put(f, 50, 40); at(g, 0, 'charge', 2);
+  dice(g, 4); R.endPhase(g);
+  ok(h.models === 11, 'The Betrayer: 4+4 against Leadership 7 and nobody dies');
+  dice(g, 3); R.endPhase(g);
+  ok(h.models === 10 && said(g, 'kills one of his own'), '3+3 fails, and a bodyguard model is destroyed');
+  put(f, 22.5, 20); R.endPhase(g);
+  ok(h.models === 10, 'engaged, there is no roll to make');
+  at(g, 1, 'charge', 3); put(f, 50, 40); R.endPhase(g);
+  ok(h.models === 10, "nor at the end of the other player's Charge phase");
+}
+{
+  const g = game([BZ, KHARN], [FOE], { leads: { 1: 0 } });
+  const h = g.units.find(u => u.owner === 0 && !u.merged), k = g.units.find(u => u.owner === 0 && u.merged);
+  put(h, 20, 20); at(g, 1, 'shooting', 3);
+  const kg = Game.ensureGroups(h).find(x => x.fromLeader === k.uid);
+  g.applyDamage(h, [99], 0, kg);
+  ok(kg.n === 0 && k.dead && !h.dead && !(h.leaders || []).includes(k), 'the champion falls and his unit fights on without him');
+  dice(g, 2); R.endPhase(g);
+  ok(kg.n === 1 && kg.cur === 3 && !k.dead && h.leaders.includes(k) && h.def.abilities.some(a => a.n === 'The Betrayer'),
+     'Berzerker Frenzy: at the end of the phase, on a 2+, he is back among them with 3 wounds');
+  g.applyDamage(h, [99], 0, kg); R.endPhase(g);
+  ok(kg.n === 0 && k.dead, 'the second time he stays down');
+}
+{
+  const g = game([KHARN], [FOE]);
+  const k = unit(g, 'Betrayer', 0), f = unit(g, 'Foe', 1);
+  put(k, 20, 20); put(f, 22, 20); at(g, 1, 'fight', 3);
+  g.applyDamage(k, [], 99);
+  ok(k.dead, 'alone, he is destroyed');
+  dice(g, 1); R.endPhase(g);
+  ok(k.dead, 'on a 1 he stays down');
+  const g2 = game([KHARN], [FOE]);
+  const k2 = unit(g2, 'Betrayer', 0), f2 = unit(g2, 'Foe', 1);
+  put(k2, 20, 20); put(f2, 22, 20); at(g2, 1, 'fight', 3);
+  g2.applyDamage(k2, [], 99); dice(g2, 5); R.endPhase(g2);
+  ok(!k2.dead && k2.models === 1 && wounds(k2) === 3 && !g2.isEngaged(k2), 'on a 2+ he stands again with 3 wounds, clear of Engagement Range');
+}
+console.log('== a war engine that answers an arrival; the primarch\'s aura ==');
+{
+  const g = game([ENGINE], [SOFT, FOE], { chooser: (gg, p, q) => q.options ? q.options[0] : true });
+  const e = unit(g, 'Engine', 0), s = unit(g, 'Soft', 1), f = unit(g, 'Foe', 1);
+  put(e, 20, 20); put(s, 30, 20); put(f, 20, 30); at(g, 1, 'movement', 3);
+  const w0 = wounds(s); dice(g, 6); R.endPhase(g);
+  ok(wounds(s) === w0 && !said(g, 'Unleash Wrath'), 'units that walked up are not shot at');
+  s.arrivedTurnNo = 3; R.endPhase(g);
+  ok(said(g, 'Unleash Wrath') && wounds(s) < w0, 'Unleash Wrath: a unit set up within 12" this turn is shot at the end of its Movement phase', w0 - wounds(s));
+  const w1 = wounds(s); at(g, 0, 'movement', 4); s.arrivedTurnNo = 4; R.endPhase(g);
+  ok(wounds(s) === w1, 'not in the engine\'s own turn');
+}
+{
+  const g = game([PRIMARCH, ZERK, ZERK2], [FOE]);
+  const a = unit(g, 'Primarch', 0), z = unit(g, 'Zerks', 0), z2 = unit(g, 'More Zerks', 0), f = unit(g, 'Foe', 1);
+  put(a, 20, 20); put(z, 20, 25); put(z2, 20, 42); put(f, 24, 24); fight(g, 0, 3);
+  const e = fx(g, z, f, AXE);
+  ok(e.rrHit === 1 && e.rrWound === 1, 'Driven by Ultimate Rage: World Eaters within 6" re-roll melee hit rolls of 1 and wound rolls of 1');
+  ok(fx(g, a, f, AXE).rrHit === 1, 'the primarch too');
+  ok(!fx(g, z2, f, AXE).rrHit, 'a unit further off does not');
+  const g1 = game([PRIMARCH, ZERK], [FOE], { rules: true });
+  const z1 = unit(g1, 'Zerks', 0); put(unit(g1, 'Primarch', 0), 20, 20); put(z1, 20, 25); fight(g1, 0, 3);
+  ok(!fx(g1, z1, unit(g1, 'Foe', 1), AXE).rrHit, 'none of it at the first level of army rules');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

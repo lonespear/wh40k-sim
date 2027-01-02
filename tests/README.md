@@ -211,6 +211,9 @@ pinned properly, in `strat_body.js`, and was checked to fail against the pre-fix
                                 #   every Blessing for one unit, a charge rolled again, a lord's
                                 #   frenzy; each costs what it costs, once a phase, only for its
                                 #   detachment, only when asked; a saved battle remembers them
+                                #   and the rest of World Eaters' rules: mortal wounds shrugged off, a
+                                #   fall back made desperate, an advance that still charges, a longer
+                                #   surge, the Betrayer, Rage Eternal, Unleash Wrath, the primarch's aura
     node tests/modelsrun.js     # the figures on the 3D table (js/models3d.js), without a browser:
                                 #   keywords, size and weapons decide the figure; a squad is
                                 #   drawn with the weapon most of it carries and its special

@@ -2989,3 +2989,63 @@ one roll in six because two of the stratagems load the die.
 - The fourteen stratagems above, nine of which need a reaction move.
 - Chop's remaining rules (next entry).
 - Teaching the AI to expect a blast, a snare and a grenade.
+
+
+## Addendum, 2027-01-02 (still dark) — the rest of Chop's own rules
+
+**What changed.** Eleven more World Eaters rules are played at the second level of army rules.
+Both World Eaters lists get them.
+
+- Stratagems: Scorn the Witch, Punish the Craven, Apoplectic Frenzy, Berzerker's Wrath. That is
+  all nine of the two detachments' stratagems.
+- Datasheets: The Betrayer and Berzerker Frenzy (the champion who kills his own when there is
+  nobody to fight, and who gets back up once on a 2+ with 3 wounds); Rage Eternal (a destroyed
+  bodyguard model back each Command phase); Unleash Wrath (the war engine shoots a unit set up
+  within 12" at the end of the other player's Movement phase; its charge is not played); and the
+  primarch's aura, where Driven by Ultimate Rage is always the one chosen.
+- Blood Surge was already played by the engine (21.02) and the checklist now says so.
+- The AI weighs an advance as the longer move it is when Apoplectic Frenzy can still be paid for.
+- `tests/detstratrun.js` is 79 assertions. 50 fast suites pass. Byte-identical with settings off;
+  `--rules written` reproduces.
+
+**Still not played for Chop:** Overwhelming Wrath (the aura the AI never picks), Reborn in Blood,
+Crush All Who Stand Before Us, Aggressive Advance, Scuttling Walker, and the two moves made in the
+other player's turn (Meet Any Challenge, Loping Speed). The checklist counts five of these as "no
+dice in it", which is true and is not the same as played.
+
+### The measurement
+
+Same seeds, cards and settings as the last entry; the column before is that entry's last column.
+
+| Chop against | Before | With the rest of its own rules |
+|---|---|---|
+| Iron Hands gunline | 52-7-1, 88% | 56-4, 93% [84, 97] |
+| Custodes, bikes and dreadnoughts | 54-5-1, 92% | 59-1, 98% [91, 100] |
+| Imperial Knights, Freeblade | 33-27, 55% | 33-25-2, 57% [44, 69] |
+| Orks, rigs and planes | 39-19-2, 67% | 38-22, 63% [51, 74] |
+| Top World Eaters list (mirror) | 34-25-1, 58% | 31-29, 52% [39, 64] |
+| **The four that are not the mirror** | **74% [68, 79]** | **78% [72, 82]** |
+
+Paired over the 240 games that are not the mirror, the opponents' margin fell by 6.1 VP a game
+[-9.1, -3.1] from the entry before, and stands 8.4 VP [-12.4, -4.4] below the run with no
+stratagems at all. Both intervals exclude zero. The mirror went the other way, as it should when
+the other side gets the same rules: 58% to 52%.
+
+**Reading.** These are Chop's own printed rules and the list is stronger with them, by about six
+VP a game against these four opponents as the AI plays them. Nearly all of that shows against the
+two lists the AI already beat (Iron Hands, Custodes); the two close matchups, Knights and Orks, did
+not move outside their intervals. The rules that were used most: Punish the Craven 0.2 to 0.8 times
+a game and Scorn the Witch 0.2 to 0.5. Apoplectic Frenzy and Berzerker's Wrath were not used once
+in 300 games, which says the AI's rule for them is too narrow, not that they are bad.
+
+### Caveats
+
+- **The comparison tilts toward Chop again.** World Eaters now have every stratagem and most of
+  their datasheet rules; the other four lists have four to six stratagems each and their datasheet
+  choices are mostly unplayed (the checklist has 7 to 15 rows marked "needs a decision" for each of
+  them, against 2 for Chop). 78% is an upper reading. 70% to 74% is the fair range from the earlier
+  entries, and the truth against a person is lower than any of them.
+- Rage Eternal returns a model every Command phase for as long as the lord lives, and the AI does
+  not go out of its way to kill the lord first. A player would.
+- Berzerker Frenzy sets the champion back up where he fell, pushed straight out of Engagement
+  Range when his whole unit died with him. "As close as possible" is not searched for.

@@ -1450,6 +1450,12 @@ const AI = (() => {
     }
     if (q.id === 'skulls') return spare(g, p, 1) && g.round <= 5;
     if (q.id === 'offering') return spare(g, p, 1) && g.round >= 2;
+    // an advance that still ends in a charge: only when a normal move would not have got there
+    if (q.id === 'frenzy') return spare(g, p, 1) && q.need > (u.def.m || 6) + 6 && q.need <= (u.def.m || 6) + 3.5 + 9;
+    // a surge of 8" in place of D6+2": when the extra reach is what puts a charge on next turn
+    if (q.id === 'bwrath') return spare(g, p, 1) && q.need >= 6 && q.need <= 20;
+    if (q.id === 'scorn') return spare(g, p, 1) && q.mortals >= 2 && (bigPrize(u) || q.mortals * 2 >= woundsLeft(u));
+    if (q.id === 'craven') return spare(g, p, 1) && !!t && (q.shocked || bigPrize(t) || woundsLeft(t) >= 5);
     const worth = x => !!x && (bigPrize(x) || woundsLeft(x) >= 8);
     const onObjective = x => (g.objectives || []).some(o => o.area && g.overlapsArea(x, o.area));
     const foesOf = list => list.filter(o => o.owner !== p), friendsOf = list => list.filter(o => o.owner === p);
@@ -1493,6 +1499,8 @@ const AI = (() => {
   }
   function abilityChoice(g, p, q) {
     const u = q.unit, foes = g.units.filter(e => e.owner !== p && !e.dead && e.deployed && !e.merged && !e.embarkedIn);
+    if (q.id === 'unleash')                      // free: the newcomer with the most to lose
+      return q.options.slice().sort((a, b) => (bigPrize(b) ? 1 : 0) - (bigPrize(a) ? 1 : 0) || woundsLeft(b) - woundsLeft(a))[0] || null;
     if (q.id === 'possessed') {                  // once a battle: on the first fight against something worth it
       const eng = g.engagedWith(u);
       return eng.some(e => bigPrize(e) || woundsLeft(e) >= 6) || g.round >= 4;
@@ -1565,7 +1573,8 @@ const AI = (() => {
       // is clearly not paying and the unit is not a gunline piece.
       /* An army rule can make an advance free: the unit may still charge after it, or every
          gun it has counts as an Assault weapon. Then it is weighed as the longer move it is. */
-      const freeAdvance = RULES_ON(g) && (ARMY_RULES.chargeAfter(g, u, 'advance') || ARMY_RULES.assaultAll(g, u));
+      const freeAdvance = RULES_ON(g) && (ARMY_RULES.chargeAfter(g, u, 'advance') || ARMY_RULES.assaultAll(g, u) ||
+                                          (ARMY_RULES.freeAdvance(g, u) && spare(g, p, 1)));
       if (freeAdvance || (best.mode === 'stationary' && reach(u) <= 18)) {
         for (const c of candidates(g, u, 'advance')) {
           if (g.canStandAt(u, c.x, c.y)) continue;

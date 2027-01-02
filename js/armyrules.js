@@ -81,6 +81,7 @@ const ARMY_RULES = (() => {
   const det = (g, p, name) => { const s = st(g, p); return !!(s && s.det.includes(name)); };
   const onTable = u => !u.dead && u.deployed && !u.embarkedIn;
   const say = (g, p, html) => g.say('p' + p, html);
+  const named = (u, n) => ((u.def && u.def.abilities) || []).some(a => norm(a.n).replace(/ \((?:aura|once per battle[^)]*)\)$/, '') === n);
   const text = u => ((u.def && u.def.abilities) || []).map(a => (a.n || '') + ' ' + (a.d || '')).join(' \n ');
 
   /* ------------------------------------------------------------------ state */
@@ -210,6 +211,10 @@ const ARMY_RULES = (() => {
     skulls:   { n: 'Skulls for the Skull Throne!', cp: 1, det: 'berzerker warband' },
     offering: { n: 'Blood Offering', cp: 1, det: 'berzerker warband' },
     aspire:   { n: 'Aspire to Infamy', cp: 1, det: 'vessels of wrath' },
+    frenzy:   { n: 'Apoplectic Frenzy', cp: 1, det: 'berzerker warband' },
+    bwrath:   { n: "Berzerker's Wrath", cp: 1, det: 'berzerker warband' },
+    scorn:    { n: 'Scorn the Witch', cp: 1, det: 'vessels of wrath' },
+    craven:   { n: 'Punish the Craven', cp: 1, det: 'vessels of wrath' },
     // Imperial Knights
     exile:    { n: 'Strength from Exile', cp: 1, det: 'freeblade company' },
     survivor: { n: 'Survivor of Strife', cp: 1, det: 'freeblade company' },
@@ -493,6 +498,13 @@ const ARMY_RULES = (() => {
         say(g, p, `<b>Objective Ravaged</b> — ${u.name} secures the objective it stands on.`);
       }
     }
+    if (g.rules.full) for (const u of g.units) {
+      if (u.owner !== p || !onTable(u) || !(u.leaders && u.leaders.length) || !named(u, 'rage eternal')) continue;
+      const grp = g.constructor.ensureGroups(u).find(x => !x.fromLeader && x.n > 0 && x.n < x.start);
+      if (!grp) continue;
+      grp.n++; g.constructor.syncUnit(u);
+      say(g, p, `<b>Rage Eternal</b> — one destroyed model returns to ${u.name} (${u.models} models).`);
+    }
     if (s.katah) for (const u of g.units) if (u.owner === p && !u.dead && has(u, 'katah')) u.readied = true;
     selectDoctrine(g, p);
     if (s.det.includes('freeblade company')) {
@@ -570,6 +582,12 @@ const ARMY_RULES = (() => {
         roll = again; u.advanceRerolled = true;
       }
     }
+    if (g.rules.full && kw(u, 'KHORNE BERZERKERS') && canStrat(g, u.owner, 'frenzy', u)) {
+      const need = Math.min(...g.units.filter(o => o.owner !== u.owner && onTable(o) && !o.merged).map(o => g.gap(u, o)), 99);
+      if (yes(g, u.owner, { rule: 'strat', id: 'frenzy', unit: u, need })) {
+        useStrat(g, u.owner, 'frenzy', u, 'it may charge this turn though it advanced'); u.frenzyTurn = g.turnNo || 0;
+      }
+    }
     // no roll at all: a flat 6", or 9" for the light Knights
     if (g.rules.full && kw(u, 'IMPERIAL KNIGHTS') && canStrat(g, u.owner, 'tilt', u) && yes(g, u.owner, { rule: 'strat', id: 'tilt', unit: u })) {
       const flat = (kw(u, 'ARMIGER') || /destrier/i.test(u.def.name || '')) ? 9 : 6;
@@ -639,6 +657,9 @@ const ARMY_RULES = (() => {
   function endPhase(g) {
     if (!g.rules || !g.rules.full) return;
     const p = g.activePlayer;
+    if (g.phase === 'charge') betrayer(g, p);
+    if (g.phase === 'movement') unleash(g, 1 - p);
+    returned(g);
     if (g.phase === 'movement') {
       for (const u of g.units) {
         if (u.owner !== p || !onTable(u) || u.merged || !(kw(u, 'PHOBOS') || kw(u, 'SCOUT SQUAD')) || big(u) || g.isEngaged(u)) continue;
@@ -649,15 +670,107 @@ const ARMY_RULES = (() => {
       }
     }
   }
+  /** The end of its own Charge phase: a unit led by the Betrayer that is not in a fight may lose one of its own to him. */
+  function betrayer(g, p) {
+    for (const u of g.units) {
+      if (u.owner !== p || !onTable(u) || !named(u, 'the betrayer') || g.isEngaged(u)) continue;
+      const grp = g.constructor.ensureGroups(u).filter(x => !x.fromLeader && x.n > 0).sort((a, b) => (a.cur < a.w ? 0 : 1) - (b.cur < b.w ? 0 : 1))[0];
+      if (!grp || !(u.leaders && u.leaders.length)) continue;
+      const a = d6(g), b = d6(g), ld = u.def.ld || 7;
+      if (a + b >= ld) { say(g, p, `<b>The Betrayer</b> — ${u.name}, with nobody to fight: <span class="dice">${a}+${b} vs Ld ${ld}+</span>, he holds himself back.`); continue; }
+      grp.n--; grp.cur = grp.w; g.constructor.syncUnit(u);
+      say(g, p, `<b>The Betrayer</b> — ${u.name}, with nobody to fight: <span class="dice">${a}+${b} vs Ld ${ld}+</span>, he kills one of his own (${u.models} models left).`);
+    }
+  }
+  /** The end of the other player's Movement phase: a war engine answers a unit set up within 12" of it. */
+  function unleash(g, p) {
+    const turn = g.turnNo || 0;
+    for (const u of g.units) {
+      if (u.owner !== p || !onTable(u) || !named(u, 'unleash wrath') || g.isEngaged(u)) continue;
+      const options = g.units.filter(e => e.owner !== p && onTable(e) && !e.merged && e.arrivedTurnNo === turn && g.gap(u, e) <= 12 && g.hasLos(u, e));
+      if (!options.length) continue;
+      const t = ask(g, p, { rule: 'ability', id: 'unleash', unit: u, options });
+      if (!t || !options.includes(t)) continue;
+      const d = g.gap(u, t), weps = (u.def.weapons || []).filter(w => w.type === 'R' && (w.rng || 0) >= d);
+      if (!weps.length) continue;
+      say(g, p, `<b>Unleash Wrath</b> — ${u.name} shoots ${t.name} as it arrives.`);
+      g.resolveAttacks(u, t, weps, false);
+    }
+  }
+  /* A champion who does not stay down: the first time he is destroyed he is set back up at the end of
+     the phase on a 2+, with 3 wounds. If the unit he led still stands he rejoins it. If it fell with
+     him he stands alone where it fell, pushed clear of Engagement Range. */
+  function fallen(g, u, fell) {
+    for (const f of fell) {
+      if (!f.def || !(f.def.abilities || []).some(a => norm(a.n) === 'berzerker frenzy')) continue;
+      const s = st(g, u.owner);
+      if (s.frenzied) continue;
+      s.frenzied = true;
+      g.rules.rising = g.rules.rising || [];
+      g.rules.rising.push({ host: u.uid, leader: f.leader || null, key: now(g) });
+    }
+  }
+  function returned(g) {
+    const list = g.rules.rising;
+    if (!list || !list.length) return;
+    g.rules.rising = [];
+    const G = g.constructor;
+    for (const r of list) {
+      const host = g.units.find(x => x.uid === r.host);
+      if (!host) continue;
+      const p = host.owner, roll = d6(g);
+      if (roll < 2) { say(g, p, `<b>Berzerker Frenzy</b> — <span class="dice">D6 = ${roll}</span>: he stays down.`); continue; }
+      const l = r.leader != null ? g.units.find(x => x.uid === r.leader) : null;
+      const grp = G.ensureGroups(host).find(x => l ? x.fromLeader === l.uid : true);
+      if (!grp) continue;
+      grp.n = 1; grp.cur = Math.min(3, grp.w);
+      if (l) {
+        l.dead = false;
+        if (!(host.leaders || []).includes(l)) { host.leaders = (host.leaders || []).concat(l); host.def = G.mergeDef(host.dead ? host.baseDef : host.def, l); }
+      }
+      if (host.dead) {
+        host.dead = false; host.deployed = true; host.battleShocked = false;
+        // clear of Engagement Range: straight away from whoever is nearest, as far as it takes
+        for (let i = 0; i < 12 && g.isEngaged(host); i++) {
+          const e = g.engagedWith(host)[0], dx = host.x - e.x, dy = host.y - e.y, n = Math.hypot(dx, dy) || 1;
+          host.x = Math.max(1, Math.min(g.w - 1, host.x + dx / n)); host.y = Math.max(1, Math.min(g.h - 1, host.y + dy / n));
+          host._pts = null; host._ptKey = null; host._spC = null; host._spF = null;
+        }
+      }
+      G.syncUnit(host);
+      say(g, p, `<b>Berzerker Frenzy</b> — <span class="dice">D6 = ${roll}</span>: he gets back up with ${grp.cur} wounds${host.models > 1 ? ', among ' + host.name : ''}.`);
+    }
+  }
   /** A unit is about to fall back in good order: may the other player make it a desperate escape? */
-  function forceDesperate(g, u) {
+  function forceDesperate(g, u, escape) {
     if (!g.rules || !g.rules.full) return false;
-    const q = 1 - u.owner;
+    const q = 1 - u.owner, shocked = !!u.battleShocked;
+    if (escape === 'desperate' && !shocked) return false;          // it chose to; nothing to force
     const b = g.engagedWith(u).find(o => o.owner === q && kw(o, 'BEAST SNAGGA') && canStrat(g, q, 'fink', o));
-    if (!b || !yes(g, q, { rule: 'strat', id: 'fink', unit: b, target: u })) return false;
-    useStrat(g, q, 'fink', b, `${u.name} must make a desperate escape`);
-    u.finkKey = now(g);
-    return true;
+    if (b && (escape !== 'desperate' || big(u)) && yes(g, q, { rule: 'strat', id: 'fink', unit: b, target: u, shocked })) {
+      useStrat(g, q, 'fink', b, `${u.name} must make a desperate escape`);
+      u.finkKey = now(g);
+      return true;
+    }
+    const c = g.engagedWith(u).find(o => o.owner === q && kw(o, 'WORLD EATERS') && kw(o, 'CHARACTER') && canStrat(g, q, 'craven', o));
+    if (c && yes(g, q, { rule: 'strat', id: 'craven', unit: c, target: u, shocked })) {
+      useStrat(g, q, 'craven', c, `${u.name} must make a desperate escape${shocked ? ', at -1 to its hazard rolls' : ''}`);
+      u.cravenKey = now(g);
+      return true;
+    }
+    return false;
+  }
+  /** A modifier to the hazard rolls of a desperate escape. */
+  const hazardMod = (g, u) => (g.rules && u.cravenKey === now(g) && u.battleShocked) ? -1 : 0;
+  /** A surge move of a fixed distance in place of the roll, or 0. */
+  function surgeFlat(g, u, att) {
+    if (!g.rules || !g.rules.full || u.dead || u.battleShocked || g.isEngaged(u) || !kw(u, 'KHORNE BERZERKERS')) return 0;
+    const p = u.owner;
+    if (g.phase !== 'shooting' || g.activePlayer === p || !canStrat(g, p, 'bwrath', u)) return 0;
+    const need = Math.min(...g.units.filter(o => o.owner !== p && onTable(o) && !o.merged).map(o => g.gap(u, o)), 99);
+    if (!yes(g, p, { rule: 'strat', id: 'bwrath', unit: u, attacker: att, need })) return 0;
+    useStrat(g, p, 'bwrath', u, 'its surge move is 8", not rolled');
+    return 8;
   }
   /** Hazard rolls beyond the usual, for a big thing dragged down as it runs. */
   function extraHazards(g, u) {
@@ -706,6 +819,7 @@ const ARMY_RULES = (() => {
   function onDestroyed(g, u, fell) {
     if (!g.rules || !g.rules.full) return;
     for (const f of fell || []) if (f.def) { const X = demiseOf(f.def); if (X) demise(g, u, f.def, X, f.n); }
+    fallen(g, u, fell || []);
   }
   /** `slain` models of unit u, with datasheet def and Deadly Demise X, have just been destroyed. */
   function demise(g, u, def, X, slain) {
@@ -750,10 +864,12 @@ const ARMY_RULES = (() => {
   /** Is the unit still eligible to charge after this kind of move? */
   function chargeAfter(g, u, mode) {
     if (!g.rules) return false;
-    if (mode === 'advance') return riled(g, u) || doctrine(g, u, 'assault');
+    if (mode === 'advance') return riled(g, u) || doctrine(g, u, 'assault') || (u.frenzyTurn != null && u.frenzyTurn === (g.turnNo || 0));
     if (mode === 'fallback') return doctrine(g, u, 'tactical') || (det(g, u.owner, 'solar watch') && kw(u, 'ADEPTUS CUSTODES'));
     return false;
   }
+  /** Would an advance leave this unit able to charge, through a stratagem its side can still pay for? */
+  const freeAdvance = (g, u) => !!(g.rules && g.rules.full && kw(u, 'KHORNE BERZERKERS') && canStrat(g, u.owner, 'frenzy', u));
   const shootAfterFallBack = (g, u) => !!(g.rules && (doctrine(g, u, 'tactical') || (u.spearTurn != null && u.spearTurn === (g.turnNo || 0))));
   /** Does every ranged weapon the unit has count as an Assault weapon? */
   const assaultAll = (g, u) => !!(g.rules && (riled(g, u) || doctrine(g, u, 'devastator')));
@@ -776,6 +892,13 @@ const ARMY_RULES = (() => {
   function fnpMortal(g, u, n) {
     if (!g.rules) return 0;
     if (has(u, 'aegis')) return 5;
+    if (g.rules.full && kw(u, 'WORLD EATERS') && kw(u, 'CHARACTER') && !kw(u, 'EPIC HERO')) {
+      if (marked(g, u, 'scorn')) return 4;
+      if (canStrat(g, u.owner, 'scorn', u) && yes(g, u.owner, { rule: 'strat', id: 'scorn', unit: u, mortals: n || 1 })) {
+        useStrat(g, u.owner, 'scorn', u, 'Feel No Pain 4+ against mortal wounds this phase'); mark(g, u, 'scorn');
+        return 4;
+      }
+    }
     if (!g.rules.full || !kw(u, 'ADEPTUS ASTARTES')) return 0;
     if (marked(g, u, 'spirits')) return 5;
     if (canStrat(g, u.owner, 'spirits', u) && yes(g, u.owner, { rule: 'strat', id: 'spirits', unit: u, mortals: n || 1 })) {
@@ -804,6 +927,7 @@ const ARMY_RULES = (() => {
       e('Aspire to Infamy', 'att', 'M', { state: 's:aspire', charWeapon: true, notEpic: true }, { att: 1, str: 2 }, ['WORLD EATERS']);
       e('Frenzied Resilience', 'def', 'M', { state: 's:resil' }, { dmg: -1 });
       e('Possessed Lord', 'att', 'M', { state: 's:possessed', charWeapon: true }, { att: 3, grant: ['Devastating Wounds'] });
+      e('Driven by Ultimate Rage', 'att', 'M', { state: 'p:rage' }, { rrHit: 1, rrWound: 1 }, ['WORLD EATERS']);
     }
     if (r.chivalric) {
       e('Strength from Exile', 'att', null, { state: 's:exile' }, { rrHit: 1, rrWound: 1 });
@@ -841,6 +965,7 @@ const ARMY_RULES = (() => {
     const id = s.slice(2);
     if (s[0] === 'b') return blessed(g, self, id);
     if (s[0] === 'k') return inKatah(g, self, id);
+    if (s[0] === 'p') return !!g.rules.full && g.units.some(o => o.owner === self.owner && onTable(o) && named(o, 'driven by ultimate rage') && (o === self || g.gap(self, o) <= 6));
     if (s[0] === 'w') return !!(self.wrath && self.wrath.id === id && self.wrath.turn === (g.turnNo || 0) && self.wrath.phase === g.phase);
     if (s[0] === 's') {
       if (id === 'exile') return marked(g, self, id) && alone(g, self);
@@ -963,6 +1088,17 @@ const ARMY_RULES = (() => {
     'possessed lord': "once per battle at the start of a Fight phase: +3 Attacks and Devastating Wounds on the lord's weapons",
     'objective ravaged': 'an objective the unit stands on and its side holds is secured each Command phase',
     'icon of khorne': 'a Bloodshed point for each enemy unit destroyed, spent as an extra die on the next Blessings roll',
+    'apoplectic frenzy': '1 CP when Khorne Berzerkers advance: they may still charge this turn',
+    "berzerker's wrath": "1 CP when Khorne Berzerkers surge after being shot: 8\" in place of D6+2\"",
+    'scorn the witch': '1 CP when a champion\'s unit suffers mortal wounds: Feel No Pain 4+ against them this phase',
+    'punish the craven': "1 CP when an enemy unit falls back from a champion's unit: it must make a desperate escape, at -1 to its hazard rolls if battle-shocked",
+    'the betrayer': 'at the end of its own Charge phase, unengaged and with a bodyguard left: a Leadership roll, and a bodyguard model destroyed if it fails',
+    'berzerker frenzy': 'the first time the model is destroyed it is set back up at the end of the phase on a 2+, with 3 wounds',
+    'rage eternal': 'one destroyed bodyguard model returns to the unit each Command phase while the lord leads it',
+    'unleash wrath': "at the end of the other player's Movement phase it shoots one enemy unit set up within 12\" (the charge is not played)",
+    'wrathful presence': 'Driven by Ultimate Rage is always the aura chosen (Overwhelming Wrath is not played)',
+    'driven by ultimate rage': 'World Eaters within 6" re-roll melee hit rolls of 1 and wound rolls of 1',
+    'blood surge': 'a surge move of D6+2" toward the closest enemy after losing a model to shooting (js/engine.js, 21.02)',
     'strength from exile': '1 CP when a Knight with no friend within 9" is selected to shoot or fight: re-roll hit rolls of 1 and wound rolls of 1',
     'survivor of strife': '1 CP when a Knight is shot at: -1 to wound for attacks whose Strength beats its Toughness',
     'full tilt': '1 CP when a Knight advances: 6" with no roll, or 9" for an Armiger or a Destrier',
@@ -1044,7 +1180,7 @@ const ARMY_RULES = (() => {
     if (q.rule === 'doctrine') return null;
     if (q.rule === 'wrath') return 'ap';
     if (q.rule === 'blessings' && q.kind === 'one') return ['warpblades', 'excellence', 'decapitating', 'carnage', 'bloodlust', 'invigoration'].find(id => q.options.includes(id)) || null;
-    if (q.rule === 'ability') return true;                       // free, so used at the first chance
+    if (q.rule === 'ability') return q.options ? q.options[0] : true;   // free, so used at the first chance
     if (q.rule === 'strat') {                                    // and keep a point back for a re-roll
       const can = (g.cp[p] || 0) >= 1 + STRATS[q.id].cp;
       return q.options ? (can ? q.options[0] : null) : can;
@@ -1054,7 +1190,7 @@ const ARMY_RULES = (() => {
 
   const api = {
     STRATS, WARLORD_CP, warlordOf, init, beginBattle, startRound, startTurn, endTurn, endRound, onKill, startFight, onAttack, rerolls, carnage,
-    onDestroyed, onCharge, onMoveEnd, endPhase, forceDesperate, extraHazards, onFallBack, afterShot,
+    onDestroyed, onCharge, onMoveEnd, endPhase, forceDesperate, extraHazards, onFallBack, afterShot, hazardMod, surgeFlat, freeAdvance,
     advanceRoll, chargeBonus, chargeReroll, chargeAfter, shootAfterFallBack, assaultAll, moveBonus, pileMax, ocBonus, ldBonus,
     inv, fnpMortal, keepsHidden, fx, holds, plays, has, riled, rilers, rile, useKatah, inKatah, blessed, quality, doctrine,
     blessingOptions, payable, summary, ask, fallback,

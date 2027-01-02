@@ -227,8 +227,8 @@ Two switches change what you watch. Both are off until you tick them, and both a
   on the tools; `--rules written` is the first level alone): each list's detachment stratagems
   that the module plays, the choices printed on datasheets and enhancements, and Deadly Demise
   (24.08). They are paid for in Command points and chosen by the AI like the rest, one stratagem
-  on a unit in a phase (15.01). World Eaters have all of theirs that do not need a move in the
-  other player's turn; the Knights, Space Marines, Custodes and Orks lists have between four and
+  on a unit in a phase (15.01). World Eaters have all nine of theirs and most of their datasheet
+  rules; the Knights, Space Marines, Custodes and Orks lists have between four and
   six each. `node tools/fx_report.js` says which, and the ledger what the rest would change.
   With army rules on, a list that names its Warlord also earns that Warlord's Command point:
   one at the start of each battle round while the Warlord is not destroyed, if its datasheet

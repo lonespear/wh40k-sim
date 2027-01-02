@@ -2531,12 +2531,12 @@ class Game {
        must not cost anything. */
     const wasShocked = u.battleShocked;
     if (mode === 'fallback' && this.rules) {
-      if (escape === 'ordered' && ARMY_RULES.forceDesperate(this, u)) escape = 'desperate';
+      if (ARMY_RULES.forceDesperate(this, u, escape) && escape === 'ordered') escape = 'desperate';
       ARMY_RULES.onFallBack(this, u);
     }
     if (escape === 'desperate') {
       this.say('p' + u.owner, `<b>${u.name}</b> makes a Desperate Escape (09.07).`);
-      this.hazardRolls(u);
+      this.hazardRolls(u, null, this.rules ? ARMY_RULES.hazardMod(this, u) : 0);
       if (this.rules && !u.dead) { const extra = ARMY_RULES.extraHazards(this, u); if (extra) this.hazardRolls(u, extra.count, extra.mod); }
       if (u.dead) { u.moveMode = mode; u.movedDist = 0; this.endMobileMove(u); u.skies = false; return null; }
     }
@@ -4753,7 +4753,9 @@ class Game {
     if (!isMelee && !tgt.dead && tgt.owner !== this.activePlayer) {
       const grant = this.surgeGrant(tgt);
       const hurt = grant && (grant.onWound ? report.totalDamage > 0 : report.slain > 0);
-      if (hurt && !this.surgeMove(tgt, d6(this.rand) + grant.plus)) {
+      // a rule may fix the distance in place of the roll
+      const flat = (hurt && this.rules) ? ARMY_RULES.surgeFlat(this, tgt, att) : 0;
+      if (hurt && !this.surgeMove(tgt, flat || (d6(this.rand) + grant.plus))) {
         this.say('p' + tgt.owner, `<b>${tgt.name}</b> surges — ${grant.name} (21.02).`);
       }
     }
@@ -4836,7 +4838,7 @@ class Game {
     if (this.rules && slain) {
       // a leader's models are their own group and keep their own datasheet
       const fell = u.groups.map((g, i) => ({ n: stood[i] - g.n, g })).filter(x => x.n > 0).map(x => ({
-        n: x.n, def: x.g.fromLeader ? ((u.leaders || []).find(l => l.uid === x.g.fromLeader) || {}).def : (u.baseDef || u.def) }));
+        n: x.n, leader: x.g.fromLeader || null, def: x.g.fromLeader ? ((u.leaders || []).find(l => l.uid === x.g.fromLeader) || {}).def : (u.baseDef || u.def) }));
       ARMY_RULES.onDestroyed(this, u, fell);
     }
     // 19.04 — and a leader whose last model has fallen stops granting anything
