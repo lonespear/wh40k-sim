@@ -333,7 +333,59 @@ function humanoid(out, sp, H, v, ox, y0, oz, half) {
     arm(R, [X(0.02 * H), Y(hipY + 0.2), Z(-shZ * 1.2)], [X(0.08 * H), Y(hipY + 0.04), Z(-shZ * 1.1)]);
     arm(L, [X(0.02 * H), Y(hipY + 0.2), Z(shZ * 1.2)], [X(0.08 * H), Y(hipY + 0.04), Z(shZ * 1.1)]);
   }
+  dress(out, sp, H, { X, Y, Z, hipY, shY, shZ, headY, wide, armoured, b, half });
   if (sp.wings) wings(out, [X(-0.1 * H), Y(shY), Z(0)], H * 0.95, CLOTH);
+}
+/* What marks one army's figures out from another's, past colour: a handful of small parts in one of
+   five manners. Each manner is a general idea (spikes and crests, scrap and tusks, tall helms and
+   plumes, plain soldiers, hats and coats) and none is taken from any maker's miniature. */
+const MANNER = { 'WORLD EATERS': 'spiked', 'ORKS': 'scrap', 'ADEPTUS CUSTODES': 'gilded', 'ANATHEMA PSYKANA': 'gilded', 'AGENTS OF THE IMPERIUM': 'coated' };
+function dress(out, sp, H, f) {
+  const m = MANNER[sp.palette], { X, Y, Z, hipY, shY, shZ, headY, wide, armoured, b, half } = f;
+  if (!m) return;
+  if (m === 'spiked') {
+    if (armoured) {
+      // a ridge of plates over the crown, a rack of spikes on the back, a tabard from the belt
+      for (let i = 0; i < 3; i++) P(out, box(0.05 * H, 0.07 * H - i * 0.012 * H, 0.022 * H), TRIM, X(0.05 * H - i * 0.05 * H), Y(headY + 0.11 - i * 0.008), Z(0), 0, 0, -0.25);
+      for (const s of [-1, 0, 1]) P(out, cone(0.022 * H, 0.2 * H, 5), TRIM, X(-0.2 * H), Y(shY + 0.12 + (s ? 0 : 0.04)), Z(s * 0.1 * H), 0, 0, 0.35);
+      if (!half) sheet(out, CLOTH, [[X(0.11 * H * wide), Y(hipY + 0.08), Z(-0.07 * H)], [X(0.11 * H * wide), Y(hipY + 0.08), Z(0.07 * H)],
+                                    [X(0.15 * H), Y(0.2), Z(0.06 * H)], [X(0.15 * H), Y(0.16), Z(0)], [X(0.15 * H), Y(0.2), Z(-0.06 * H)]]);
+      for (const s of [-1, 1]) P(out, cone(0.03 * H, 0.1 * H, 5), TRIM, X(0), Y(shY + 0.1), Z(s * shZ * 1.12), s * 0.5, 0, 0);
+    } else if (b === 'brute') {
+      for (const s of [-1, 1]) limb(out, TRIM, [X(0.04 * H), Y(headY + 0.06), Z(s * 0.07 * H)], [X(0.16 * H), Y(headY + 0.22), Z(s * 0.2 * H)], 0.035 * H, 0.008 * H, 5);
+      for (let i = 0; i < 4; i++) P(out, cone(0.03 * H, 0.09 * H, 4), TRIM, X(-0.13 * H - i * 0.01 * H), Y(hipY + 0.42 - i * 0.09), Z(0), 0, 0, 1.1);
+    } else {
+      // a crest of hair, a strap of trophies, one spiked shoulder
+      bar(out, CLOTH, [X(-0.06 * H), Y(headY + 0.07), Z(0)], [X(0.07 * H), Y(headY + 0.13), Z(0)], 0.1 * H, 0.02 * H);
+      limb(out, TRIM, [X(0.1 * H * wide), Y(shY), Z(-shZ * 0.7)], [X(0.12 * H * wide), Y(hipY + 0.1), Z(shZ * 0.7)], 0.018 * H, 0.018 * H, 4);
+      P(out, cone(0.03 * H, 0.1 * H, 5), DARK, X(0), Y(shY + 0.07), Z(shZ), 0.5, 0, 0);
+    }
+  } else if (m === 'scrap') {
+    // tusks, one oversized shoulder plate bolted on, a pole and a plate behind a boss
+    for (const s of [-1, 1]) P(out, cone(0.018 * H, 0.06 * H, 4), TRIM, X(0.13 * H), Y(headY - 0.03), Z(s * 0.05 * H));
+    P(out, dome(0.16 * H * wide, 6), DARK, X(0), Y(shY), Z(shZ * 1.05), 0, 0, 0, 1, 0.8, 1.1);
+    for (let i = 0; i < 3; i++) P(out, ball(0.018 * H, 4, 3), TRIM, X(0.1 * H - i * 0.1 * H), Y(shY + 0.06), Z(shZ * 1.3));
+    if (sp.hero || b === 'brute' && !sp.small && sp.fighty && H > 2) {
+      limb(out, DARK, [X(-0.16 * H), Y(hipY + 0.2), Z(0)], [X(-0.2 * H), Y(headY + 0.5), Z(0)], 0.02 * H, 0.02 * H, 5);
+      P(out, box(0.03 * H, 0.2 * H, 0.26 * H), TRIM, X(-0.2 * H), Y(headY + 0.42), Z(0));
+      for (const s of [-1, 1]) P(out, cone(0.03 * H, 0.1 * H, 4), DARK, X(-0.2 * H), Y(headY + 0.57), Z(s * 0.09 * H));
+    }
+  } else if (m === 'gilded') {
+    // a tall helm and a plume; a cloak for everybody, a longer one for a captain
+    if (armoured) {
+      P(out, cone(0.075 * H, 0.2 * H, 8), ARMOUR, X(0.0), Y(headY + 0.15), Z(0));
+      if (!sp.hero) limb(out, CLOTH, [X(-0.02 * H), Y(headY + 0.2), Z(0)], [X(-0.16 * H), Y(headY + 0.12), Z(0)], 0.03 * H, 0.012 * H, 5);
+      P(out, box(0.02 * H, 0.14 * H, 0.14 * H), TRIM, X(0.14 * H * wide), Y(hipY + 0.28), Z(0));
+    } else bar(out, CLOTH, [X(-0.03 * H), Y(headY + 0.08), Z(0)], [X(-0.12 * H), Y(headY + 0.26), Z(0)], 0.05 * H, 0.03 * H);
+    if (!sp.hero && !half) sheet(out, CLOTH, [[X(-0.11 * H * wide), Y(shY + 0.02), Z(-shZ * 0.8)], [X(-0.11 * H * wide), Y(shY + 0.02), Z(shZ * 0.8)],
+                                              [X(-0.2 * H), Y(0.3), Z(shZ * 0.9)], [X(-0.22 * H), Y(0.27), Z(0)], [X(-0.2 * H), Y(0.3), Z(-shZ * 0.9)]]);
+  } else if (m === 'coated') {
+    // a brimmed hat and the skirts of a long coat
+    P(out, cyl(0.15 * H, 0.015 * H, 10), DARK, X(0.02 * H), Y(headY + 0.07), Z(0));
+    P(out, cyl(0.085 * H, 0.08 * H, 8), DARK, X(0.02 * H), Y(headY + 0.11), Z(0));
+    if (!half) for (const s of [-1, 1]) sheet(out, CLOTH, [[X(0.02 * H), Y(hipY + 0.1), Z(s * 0.14 * H * wide)], [X(-0.12 * H), Y(hipY + 0.1), Z(s * 0.1 * H)],
+                                                           [X(-0.16 * H), Y(0.14), Z(s * 0.12 * H)], [X(0.04 * H), Y(0.16), Z(s * 0.17 * H * wide)]]);
+  }
 }
 /** Two wings from a point on the back. */
 function wings(out, root, span, slot) {
@@ -456,6 +508,29 @@ function behemoth(out, sp, r, v) {
 
 /* ------------------------------------------------------------------ machines */
 function mount(out, kind, at, d, s) { handGun(out, kind || 'cannon', at, d, s, 1); }
+/** The same five manners on a hull: spikes and a ram, stacks and teeth, banners, or aerials and a lamp. */
+function dressHull(out, sp, r, L, Wd, hy, hh, top) {
+  const m = MANNER[sp.palette];
+  if (m === 'spiked') {
+    for (const s of [-1, 1]) for (let i = 0; i < 4; i++) P(out, cone(r * 0.045, r * 0.26, 5), TRIM, -L * 0.3 + i * L * 0.17, top + r * 0.12, s * Wd * 0.3);
+    P(out, box(r * 0.1, hh * 0.55, Wd * 0.9), DARK, L * 0.55, hy + hh * 0.12, 0, 0, 0, 0.35);
+    for (let i = -2; i <= 2; i++) P(out, cone(r * 0.05, r * 0.2, 4), TRIM, L * 0.6, hy + hh * 0.18, i * Wd * 0.19, 0, 0, -1.3);
+    for (const s of [-1, 1]) { limb(out, DARK, [-L * 0.42, top, s * Wd * 0.12], [-L * 0.44, top + r * 0.55, s * Wd * 0.12], r * 0.02, r * 0.02, 4);
+      P(out, ball(r * 0.07, 6, 4), TRIM, -L * 0.44, top + r * 0.6, s * Wd * 0.12); }
+  } else if (m === 'scrap') {
+    for (const s of [-1, 1]) { limb(out, DARK, [-L * 0.4, top - r * 0.05, s * Wd * 0.2], [-L * 0.46, top + r * 0.6, s * Wd * 0.22], r * 0.07, r * 0.09, 6);
+      P(out, box(r * 0.3, r * 0.24, r * 0.04), TRIM, L * 0.1 + s * L * 0.12, hy + hh * 0.6, s * Wd * 0.33, 0, 0, s * 0.2); }
+    P(out, box(r * 0.12, hh * 0.7, Wd * 1.0), DARK, L * 0.56, hy + hh * 0.15, 0, 0, 0, 0.25);
+    for (let i = -3; i <= 3; i++) P(out, cone(r * 0.06, r * 0.18, 4), TRIM, L * 0.6, hy + hh * 0.5, i * Wd * 0.14, 0, 0, -0.6);
+  } else if (m === 'gilded') {
+    for (const s of [-1, 1]) { limb(out, TRIM, [-L * 0.36, top, s * Wd * 0.26], [-L * 0.36, top + r * 0.7, s * Wd * 0.26], r * 0.02, r * 0.02, 4);
+      sheet(out, CLOTH, [[-L * 0.36, top + r * 0.7, s * Wd * 0.26], [-L * 0.36, top + r * 0.3, s * Wd * 0.26], [-L * 0.52, top + r * 0.36, s * Wd * 0.26], [-L * 0.5, top + r * 0.68, s * Wd * 0.26]]); }
+  } else {
+    limb(out, DARK, [-L * 0.3, top, Wd * 0.24], [-L * 0.34, top + r * 0.7, Wd * 0.24], r * 0.012, r * 0.008, 4);
+    P(out, box(r * 0.1, r * 0.1, r * 0.12), TRIM, L * 0.22, top + r * 0.06, -Wd * 0.22); P(out, ball(r * 0.045, 6, 4), GLOW, L * 0.28, top + r * 0.06, -Wd * 0.22);
+    P(out, box(L * 0.2, r * 0.1, Wd * 0.16), DARK, -L * 0.3, top + r * 0.05, -Wd * 0.18);
+  }
+}
 function tank(out, sp, r) {
   const L = r * 2.05, Wd = r * 1.28, y0 = 0, th = r * 0.42;       // no base: it stands on its tracks
   for (const s of [-1, 1]) {
@@ -472,6 +547,7 @@ function tank(out, sp, r) {
   for (const s of [-1, 1]) { P(out, ball(r * 0.06, 6, 4), GLOW, L * 0.47, hy + hh * 0.55, s * Wd * 0.22);
     limb(out, DARK, [-L * 0.38, hy + hh * 0.7, s * Wd * 0.26], [-L * 0.48, hy + hh * 1.25, s * Wd * 0.26], r * 0.05, r * 0.06, 6); }
   const top = hy + hh;
+  dressHull(out, sp, r, L, Wd, hy, hh, top);
   if (sp.transport) {
     P(out, box(L * 0.5, r * 0.06, Wd * 0.46), TRIM, -L * 0.08, top + r * 0.03, 0);
     P(out, cyl(r * 0.2, r * 0.07, 10), DARK, L * 0.18, top + r * 0.035, 0);
