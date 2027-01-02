@@ -1165,34 +1165,46 @@ const AI = (() => {
    * `opts.other(g, sides)` is an optional policy for everyone else, called for
    * the same phase so the two can share the Fight phase properly.
    */
-  function playGame(g, opts = {}) {
-    const sides = opts.sides || [0, 1];
+  /**
+   * One phase, start to finish: act, then advance the game.
+   *
+   * This is the body of playGame's loop and nothing else. It exists on its own
+   * so a caller can step a battle a phase at a time -- the game screen's "AI
+   * phase" button does, to let a game be watched instead of only counted --
+   * and it is what playGame itself runs, so a game stepped by hand and a game
+   * run in one call make the same engine calls in the same order and draw the
+   * same dice from the same seed.
+   */
+  function playPhase(g, sides, opts = {}) {
     const rest = [0, 1].filter(s => !sides.includes(s));
-    let steps = 0;
-    while (!g.gameOver && steps++ < (opts.maxSteps || 600)) {
-      if (g.phase === 'fight') {
-        /* 12.04 alternation: each policy acts only while the sequence is on one
-           of its own sides, so drive them round-robin until the step is done or
-           neither can make progress. */
-        for (let k = 0; k < 400 && !g.fightStepOver(); k++) {
-          const before = `${g.fightTurn}:${g.fightStep}:${g.units.filter(u => u.fought).length}`;
-          takePhase(g, sides);
-          if (rest.length && opts.other) opts.other(g, rest);
-          if (before === `${g.fightTurn}:${g.fightStep}:${g.units.filter(u => u.fought).length}`) break;
-        }
-        // consolidation happens after all the fighting (12.07)
-        g.consolidateStep(sides);
-        if (rest.length) g.consolidateStep(rest);
-      } else {
+    if (g.phase === 'fight') {
+      /* 12.04 alternation: each policy acts only while the sequence is on one
+         of its own sides, so drive them round-robin until the step is done or
+         neither can make progress. */
+      for (let k = 0; k < 400 && !g.fightStepOver(); k++) {
+        const before = `${g.fightTurn}:${g.fightStep}:${g.units.filter(u => u.fought).length}`;
         takePhase(g, sides);
         if (rest.length && opts.other) opts.other(g, rest);
+        if (before === `${g.fightTurn}:${g.fightStep}:${g.units.filter(u => u.fought).length}`) break;
       }
-      g.nextPhase();
+      // consolidation happens after all the fighting (12.07)
+      g.consolidateStep(sides);
+      if (rest.length) g.consolidateStep(rest);
+    } else {
+      takePhase(g, sides);
+      if (rest.length && opts.other) opts.other(g, rest);
     }
+    g.nextPhase();
+  }
+
+  function playGame(g, opts = {}) {
+    const sides = opts.sides || [0, 1];
+    let steps = 0;
+    while (!g.gameOver && steps++ < (opts.maxSteps || 600)) playPhase(g, sides, opts);
     return g;
   }
 
-  return { takePhase, takeFight, playGame, deployAll, deployOne, loadTransports,
+  return { takePhase, takeFight, playGame, playPhase, deployAll, deployOne, loadTransports,
            takeDisembark, chooseReserves, takeReserves, placeScore, chooseFormation,
            CFG, candidates,
            damage, weaponDamage, threat, killValue, objWeight, posScore,

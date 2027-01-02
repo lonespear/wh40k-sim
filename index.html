@@ -222,13 +222,27 @@
 
     <main class="board-wrap">
       <canvas id="board"></canvas>
+      <!-- the same table in three dimensions (js/view3d.js), laid over the canvas when 3D is on -->
+      <div id="board3d" class="board3d" hidden></div>
       <div class="board-overlay" id="board-hint"></div>
+      <div class="board-views" id="board-views" hidden>
+        <button class="btn sm" data-view="table" title="From the bottom edge, as the flat board shows it">Table</button>
+        <button class="btn sm" data-view="top" title="Straight down">Top</button>
+        <button class="btn sm" data-view="p0" title="From behind Player 1's deployment zone">P1 side</button>
+        <button class="btn sm" data-view="p1" title="From behind Player 2's deployment zone">P2 side</button>
+        <button class="btn sm" data-view="eye" title="Stand where the selected unit stands and look toward the enemy zone">Eye level</button>
+        <span class="hint">drag to turn &middot; right-drag to slide &middot; wheel to zoom</span>
+      </div>
       <div class="board-tools">
         <button class="btn sm tool" data-tool="select" title="Select / act">Select</button>
         <button class="btn sm tool" data-tool="measure" title="Measure distance">Measure</button>
         <label class="inline sm"><input type="checkbox" id="tog-los" checked> LOS</label>
         <label class="inline sm"><input type="checkbox" id="tog-ranges" checked> Ranges</label>
         <label class="inline sm"><input type="checkbox" id="tog-grid"> Grid</label>
+        <button class="btn sm" id="btn-3d" title="Show the table in 3D, with terrain at the heights the engine uses">3D</button>
+        <span class="tools-sep"></span>
+        <button class="btn sm" id="btn-ai-phase" title="The AI plays this phase for both players, then the game moves on">AI phase</button>
+        <button class="btn sm" id="btn-ai-auto" title="The AI keeps playing, one phase at a time, until you pause it">AI auto &#9654;</button>
       </div>
     </main>
 

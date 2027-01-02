@@ -841,7 +841,14 @@ would close the loop for real-world use.
 - **A rules-text search UI.** The rules are extracted and readable; a search box over 129
   sections is a day of work for something a PDF reader already does.
 - **Multiplayer / networking.** Hotseat plus batch simulation covers the stated use.
-- **3D or model-accurate rendering.** The abstraction level is deliberate.
+- **Model-accurate rendering.** The abstraction level is deliberate.
+  *Amended 2027-01-01.* This line used to read "3D or model-accurate rendering". A 3D **view**
+  was added to the battle screen on that date (`js/view3d.js`), so the first half no longer holds
+  and is struck rather than left standing beside code that contradicts it. The second half does
+  hold: the view draws the abstraction as it is — one oriented footprint per unit, the engine's
+  derived model positions, the engine's heights — and feeds nothing back to the rules. It also
+  brought the repo's first third-party code (three.js, vendored, loaded on demand), which is a
+  cost against "no dependency, no build step" and is recorded here as one.
 
 ---
 

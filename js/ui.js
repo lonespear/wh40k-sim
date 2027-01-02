@@ -33,10 +33,12 @@ function goto(id) {
   const el = $('#screen-' + id);
   if (el) el.classList.add('active');
   if (id === 'builder') bootBuilder();
-  if (id === 'setup') { loadPremade().then(() => renderSetup()); renderSetup(); renderRecordArm(); }
+  if (id === 'setup') { Promise.all([loadPremade(), loadPack()]).then(() => renderSetup()); renderSetup(); renderRecordArm(); }
   if (id === 'rules') $('#rules-body').innerHTML = RULES_TEXT;
   if (id === 'compendium') openCompendium();
   if (id === 'battle' && APP.rend) { APP.rend.resize(); drawAll(); }
+  // the 3D table only draws while its screen is the one showing
+  if (APP.v3) APP.v3.setActive(APP.is3d && id === 'battle');
 }
 $$('[data-goto]').forEach(b => b.addEventListener('click', () => goto(b.dataset.goto)));
 
@@ -980,6 +982,46 @@ async function loadPremade() {
   return PREMADE;
 }
 
+/* ---- a local army pack ----
+   data/chop/armies.json, the file tools/matchup.js and tools/fx_report.js read:
+   engine-format datasheets ("defs") and the armies that name them, built
+   outside the compendium. Until now those lists could only be played headless,
+   which meant the one set of armies with its abilities read off the datasheets
+   was the one set nobody could put on a table and look at.
+
+   Each army is offered beside the tournament corpus under Battle Setup's "Top
+   lists", in the same shape as a premade entry so registerPicked() treats it
+   identically. Its datasheets are registered under the ARMY'S OWN faction
+   label, not a shared bucket: the recorder stores FACTIONS[army.faction] with
+   the transcript, and a tape that pointed at datasheets it did not carry would
+   not replay.
+
+   Gitignored with the rest of data/, and absent on a fresh clone -- then this
+   resolves to nothing and the picker is as it was. */
+let PACK = null;
+async function loadPack() {
+  if (PACK) return PACK;
+  try {
+    const r = await fetch('data/chop/armies.json');
+    if (!r.ok) return null;
+    const doc = await r.json();
+    const byId = new Map((doc.defs || []).map(d => [d.id, d]));
+    const lists = Object.values(doc.armies || {}).map(a => {
+      const datasheets = [...new Set((a.units || []).map(e => e.defId))].map(id => byId.get(id)).filter(Boolean);
+      return {
+        label: a.name, record: 'pack', event: 'data/chop/armies.json',
+        points: a.points || datasheets.reduce((n, d) => n + (d.pts || 0), 0),
+        units: (a.units || []).length,
+        models: (a.units || []).reduce((n, e) => n + ((byId.get(e.defId) || {}).models || 0), 0),
+        detachments: a.detachments || [], disposition: a.disposition || '',
+        factionLabel: a.faction, datasheets, army: a,
+      };
+    });
+    PACK = { lists };
+  } catch { return null; }
+  return PACK;
+}
+
 function applyPremade(entry) {
   // register the datasheets under the list's own faction label
   FACTIONS[entry.factionLabel] = (FACTIONS[entry.factionLabel] || []);
@@ -1633,7 +1675,7 @@ function renderSetup() {
     const src = s['src' + p] || 'mine';
     let opts;
     if (src === 'top') {
-      const lists = (PREMADE && PREMADE.lists) || [];
+      const lists = ((PREMADE && PREMADE.lists) || []).concat((PACK && PACK.lists) || []);
       opts = lists.map((l, i) => ({
         key: 'top' + i,
         label: `${l.record}  ${l.label} — ${l.points} pts`,
@@ -1995,6 +2037,7 @@ function startBattleUI() {
   goto('battle');
   const cv = $('#board');
   APP.rend = new Renderer(cv, APP.game);
+  APP.rend.onDraw = () => { if (APP.is3d && APP.v3) APP.v3.refresh(); };
   APP.rend.opts.los = $('#tog-los').checked;
   APP.rend.opts.ranges = $('#tog-ranges').checked;
   APP.rend.opts.grid = $('#tog-grid').checked;
@@ -3151,10 +3194,13 @@ function localPt(e) {
   return { px: e.clientX - r.left, py: e.clientY - r.top };
 }
 
-cv.addEventListener('mousemove', e => {
+/* Hover and click are written against a BOARD POSITION, in inches, not a canvas
+   pixel. The canvas turns a pixel into one with toBoard(); the 3D table
+   (js/view3d.js) turns a ray into one. Both then call the same two functions,
+   so there is one set of rules for what a click means and a move made in 3D is
+   the same engine call as a move made flat. */
+function boardHover(b) {
   if (!APP.game) return;
-  const { px, py } = localPt(e);
-  const b = APP.rend.toBoard(px, py);
   APP.rend.hover = b;
 
   if (APP.pending && APP.pending.kind === 'move' && APP.rend.selected) {
@@ -3189,21 +3235,18 @@ cv.addEventListener('mousemove', e => {
   } else APP.rend.ghost = null;
 
   APP.rend.draw();
-});
-cv.addEventListener('mouseleave', () => { if (APP.rend) { APP.rend.hover = null; APP.rend.ghost = null; APP.rend.draw(); } });
+}
+function boardLeave() { if (APP.rend) { APP.rend.hover = null; APP.rend.ghost = null; APP.rend.draw(); } }
 
-cv.addEventListener('click', e => {
+/** `hit` is the unit under the pointer, as whichever view is showing found it. */
+function boardClick(b, hit) {
   const g = APP.game; if (!g) return;
-  const { px, py } = localPt(e);
-  const b = APP.rend.toBoard(px, py);
 
   if (APP.tool === 'measure') {
     if (!APP.rend.measureFrom) APP.rend.measureFrom = b;
     else APP.rend.measureFrom = null;
     APP.rend.draw(); return;
   }
-
-  const hit = APP.rend.unitAt(px, py);
 
   /* deployment placement */
   if (g.phase === 'deploy') {
@@ -3253,7 +3296,7 @@ cv.addEventListener('click', e => {
   }
 
   /* raze action */
-  const obj = APP.rend.objectiveAt(px, py);
+  const obj = APP.rend.objectiveAtBoard(b);
   if (obj && g.mission.raze && APP.rend.selected && APP.rend.selected.owner === g.activePlayer) {
     const u = APP.rend.selected;
     if (g.gapToPoint(u, obj) <= 3) {
@@ -3274,7 +3317,119 @@ cv.addEventListener('click', e => {
     }
   }
   selectUnit(hit);
+}
+
+cv.addEventListener('mousemove', e => {
+  if (!APP.game) return;
+  const { px, py } = localPt(e);
+  boardHover(APP.rend.toBoard(px, py));
 });
+cv.addEventListener('mouseleave', boardLeave);
+cv.addEventListener('click', e => {
+  if (!APP.game) return;
+  const { px, py } = localPt(e);
+  const b = APP.rend.toBoard(px, py);
+  boardClick(b, APP.rend.unitAtBoard(b));
+});
+
+/* ------------------------------ 3D table ------------------------------
+   A second view of the same battle, not a second battle screen. The canvas
+   Renderer stays the owner of what is selected, which units are valid targets,
+   the move ghost and the ruler; js/view3d.js reads those and draws them with
+   the height the engine already models. It is told to catch up by the
+   Renderer's onDraw hook, so nothing that redraws the board needs to know 3D
+   exists.
+
+   The module and three.js (vendor/) are fetched the first time the button is
+   pressed. Over file:// a browser will not load a module at all, so the button
+   says so and the flat board carries on -- the same posture as the compendium
+   and the layout cards, which also need serve.py. */
+APP.v3 = null; APP.is3d = false;
+async function show3d(on) {
+  const box = $('#board3d'), btn = $('#btn-3d');
+  if (on && !APP.v3) {
+    btn.textContent = '3D…';
+    try {
+      const mod = await import('./view3d.js');
+      APP.v3 = mod.create(box, {
+        game: () => APP.game, rend: () => APP.rend, Game, rectPoly,
+        unitAt: b => APP.rend.unitAtBoard(b),
+        hover: boardHover, click: boardClick, leave: boardLeave,
+      });
+    } catch (e) {
+      btn.textContent = '3D';
+      console.warn('3D table:', e);
+      notice('The 3D table could not load. It needs the app opened through serve.py, not as a file, and a browser with WebGL.');
+      return;
+    }
+  }
+  APP.is3d = !!on;
+  box.hidden = !on;
+  $('#board-views').hidden = !on;
+  $('.board-wrap').classList.toggle('is3d', !!on);
+  btn.textContent = on ? '2D' : '3D';
+  btn.classList.toggle('active', !!on);
+  if (APP.v3) APP.v3.setActive(!!on);
+  if (APP.rend) APP.rend.draw();
+}
+$('#btn-3d').onclick = () => show3d(!APP.is3d);
+$$('#board-views [data-view]').forEach(b => b.onclick = () => {
+  if (!APP.v3) return;
+  if (b.dataset.view === 'eye') { if (!APP.v3.eye()) notice('Select a unit first, then Eye level looks out from where it stands.'); }
+  else APP.v3.look(b.dataset.view);
+});
+
+/* --------------------------- the AI at the table ---------------------------
+   The app is hotseat: both seats are people. These two buttons lend a phase to
+   js/ai.js instead, so a battle can be WATCHED -- the same policy, through the
+   same AI.playPhase, that tools/matchup.js and tools/rank_lists.js run by the
+   hundred without anyone seeing a single move.
+
+   It plays BOTH seats of the phase, because that is what those tools measure.
+   Playing your own phase by hand and pressing the button on the opponent's is
+   how to play against it.
+
+   A RECORDED battle stops being a human demonstration the moment this is
+   pressed. js/record.js hooks the engine, so the AI's decisions land on the
+   tape like anyone's, and the tape says who drove each seat precisely so a
+   cloned policy is not part-cloning the AI it is meant to beat. Both seats are
+   therefore relabelled 'mixed' -- neither 'human' (build_demos.js would train
+   on it) nor 'ai' (record_selfplay.js would try to regenerate it). */
+function aiPhase() {
+  const g = APP.game;
+  if (!g || g.gameOver || typeof AI === 'undefined') return false;
+  g.snapshot();
+  if (typeof REC !== 'undefined' && REC.active()) {
+    const t = REC.tape();
+    if (t && t.drivers) t.drivers = t.drivers.map(() => 'mixed');
+  }
+  APP.pending = null; APP.rend.selected = null; APP.rend.highlight = []; APP.rend.ghost = null;
+  $('#board-hint').textContent = '';
+  $('#dice-tray').classList.add('hidden');
+  try {
+    if (g.phase === 'deploy') AI.deployAll(g);
+    else AI.playPhase(g, [0, 1]);
+  } catch (e) {
+    aiAuto(false);
+    notice('The AI stopped: ' + ((e && e.message) || e));
+  }
+  drawAll(); autosave();
+  return !g.gameOver;
+}
+function aiAuto(on) {
+  clearInterval(APP.aiTimer); APP.aiTimer = null;
+  const btn = $('#btn-ai-auto');
+  if (on && APP.game && !APP.game.gameOver) {
+    APP.aiTimer = setInterval(() => {
+      // leaving the battle screen pauses it: a game nobody is watching should not play itself out
+      if (!$('#screen-battle').classList.contains('active') || !aiPhase()) aiAuto(false);
+    }, 900);
+  }
+  btn.innerHTML = APP.aiTimer ? 'Pause &#10074;&#10074;' : 'AI auto &#9654;';
+  btn.classList.toggle('active', !!APP.aiTimer);
+}
+$('#btn-ai-phase').onclick = () => { aiAuto(false); aiPhase(); };
+$('#btn-ai-auto').onclick = () => aiAuto(!APP.aiTimer);
 
 /* auto-deploy helper */
 function autoDeploy() {

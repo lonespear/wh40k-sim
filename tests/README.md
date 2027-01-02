@@ -172,6 +172,9 @@ pinned properly, in `strat_body.js`, and was checked to fail against the pre-fix
     node tests/seedrun.js       # seeded determinism, and replay across save/resume
     node tests/envrun.js        # js/env.js — observation, action mask, reproducible episodes
     node tests/airun.js         # the AI opponent: legal play, and it beats random
+    node tests/steprun.js       # a battle stepped one AI phase at a time (the game screen's
+                                #   "AI phase" button) ends on the same score, board and
+                                #   dice as one run in a single call; an AI phase undoes
     node tests/recrun.js        # the recorder: a transcript REPRODUCES the game — zero
                                 #   refusals on replay, identical final state, and the
                                 #   engine (not the drivers) owns u.shot
