@@ -172,6 +172,8 @@ pinned properly, in `strat_body.js`, and was checked to fail against the pre-fix
     node tests/seedrun.js       # seeded determinism, and replay across save/resume
     node tests/envrun.js        # js/env.js — observation, action mask, reproducible episodes
     node tests/airun.js         # the AI opponent: legal play, and it beats random
+    node tests/h67run.js        # AI switches H6 (standoff from where a charger can reach) and
+                                #   H7 (damage beyond one model's wounds is lost): the arithmetic
     node tests/steprun.js       # a battle stepped one AI phase at a time (the game screen's
                                 #   "AI phase" button) ends on the same score, board and
                                 #   dice as one run in a single call; an AI phase undoes

@@ -54,13 +54,17 @@ const mean = xs => xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : 0;
 
 function play(aKey, bKey) {
   const a = pack.armies[aKey], b = pack.armies[bKey];
-  let win = 0, loss = 0, draw = 0, err = 0; const dVP = [], aliveA = [], aliveB = [], errs = {};
+  let win = 0, loss = 0, draw = 0, err = 0; const dVP = [], aliveA = [], aliveB = [], errs = {}, rows = [];
   for (let i = 0; i < A.games; i++) {
     const swap = i % 2 === 1, pair = i >> 1;
     const armies = swap ? [b, a] : [a, b];
     const seatA = swap ? 1 : 0;
     const pp = A.primaries === 'card' ? CTX.primaryPair(E, armies[0].disposition, armies[1].disposition) : [null, null];
     if (pp[0]) dealt++;
+    /* --heur NAME --for a|b|both: switch one of AI.CFG's per-seat heuristics on for the seat
+       that army is sitting in this game, so a policy change can be tried on one army only and
+       compared, game for game on the same seeds, with a run that did not have it. */
+    if (A.heur) AI.CFG[A.heur] = [0, 1].map(s => A.for === 'both' || (A.for === 'a') === (s === seatA));
     try {
       const g = new Game({
         size: 2000, rounds: A.rounds, seed: (A.seed + pair * 7919) >>> 0,
@@ -76,6 +80,8 @@ function play(aKey, bKey) {
       const va = g.vp[seatA], vb = g.vp[1 - seatA];
       if (va > vb) win++; else if (vb > va) loss++; else draw++;
       dVP.push(va - vb);
+      rows.push({ i, seatA, board: BOARDS[pair % BOARDS.length].id, vpA: va, vpB: vb,
+                  leftA: g.units.filter(u => u.owner === seatA && !u.dead).length, leftB: g.units.filter(u => u.owner !== seatA && !u.dead).length });
       const alive = p => g.units.filter(u => u.owner === p && !u.dead).length;
       aliveA.push(alive(seatA)); aliveB.push(alive(1 - seatA));
     } catch (e) {
@@ -87,7 +93,7 @@ function play(aKey, bKey) {
   console.log(`${a.name.padEnd(12)} v ${b.name.padEnd(34)} ${String(win).padStart(3)}-${String(loss).padEnd(3)} (${draw} drawn)  win ${pct(n ? win / n : 0)} [${pct(ci[0])},${pct(ci[1])}]` +
               `  VP diff ${mean(dVP).toFixed(1).padStart(6)}  units left ${mean(aliveA).toFixed(1)} v ${mean(aliveB).toFixed(1)}` + (err ? `  ERRORS ${err}` : ''));
   if (err) for (const [m, c] of Object.entries(errs)) console.log(`      ${c}x ${m}`);
-  return { a: aKey, b: bKey, win, loss, draw, err, dVP: mean(dVP), ci };
+  return { a: aKey, b: bKey, win, loss, draw, err, dVP: mean(dVP), ci, games: rows };
 }
 
 const others = A.b ? [A.b] : Object.keys(pack.armies).filter(k => k !== A.a);
