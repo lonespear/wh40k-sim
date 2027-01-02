@@ -426,6 +426,10 @@ const ARMY_RULES = (() => {
   /* =====================================================================
      SPACE MARINES
      ===================================================================== */
+  const DUTIES = ['lancer', 'errant', 'paladin'];
+  const DUTY_SAYS = { lancer: 'it may charge after advancing', errant: 'it may re-roll its advance and every gun is an Assault weapon',
+                      paladin: 'Lethal Hits on every weapon and Lance on its melee weapons' };
+  const onDuty = (g, u, id) => !!(g.rules && g.rules.full && u.duty && u.duty.id === id && (g.turnNo || 0) - u.duty.turn < 2);
   const DOCTRINES = ['assault', 'devastator', 'tactical'];
   const DOCTRINE_SAYS = {
     assault: 'an advance does not stop a charge',
@@ -507,6 +511,20 @@ const ARMY_RULES = (() => {
     }
     if (s.katah) for (const u of g.units) if (u.owner === p && !u.dead && has(u, 'katah')) u.readied = true;
     selectDoctrine(g, p);
+    /* A big Knight's duty, lent to one Armiger within 12" until the next Command phase. The pack
+       carries what each duty does; that it is given in the Command phase, to one Armiger within
+       12", one duty to an Armiger at a time, is the codex's Bondsman rule as remembered. */
+    if (s.chivalric && g.rules.full) for (const k of g.units) {
+      if (k.owner !== p || !onTable(k)) continue;
+      const m = (k.def.abilities || []).map(a => /^([a-z]+)'s duty \(bondsman\)$/.exec(norm(a.n))).find(Boolean);
+      if (!m || !DUTIES.includes(m[1])) continue;
+      const turn = g.turnNo || 0;
+      const options = g.units.filter(a => a.owner === p && a !== k && onTable(a) && kw(a, 'ARMIGER') && !(a.duty && a.duty.turn === turn) && g.gap(k, a) <= 12);
+      const pick = options.length ? ask(g, p, { rule: 'ability', id: 'duty', duty: m[1], unit: k, options }) : null;
+      if (!pick || !options.includes(pick)) continue;
+      pick.duty = { id: m[1], turn };
+      say(g, p, `<b>${k.name}</b> lends ${pick.name} its duty until the next Command phase: ${DUTY_SAYS[m[1]]}.`);
+    }
     if (s.det.includes('freeblade company')) {
       for (const u of g.units) {
         if (u.owner !== p || !onTable(u) || !kw(u, 'IMPERIAL KNIGHTS')) continue;
@@ -581,6 +599,11 @@ const ARMY_RULES = (() => {
         say(g, u.owner, `<b>${u.name}</b> re-rolls the advance (Waaagh!): <span class="dice">${roll} → ${again}</span>`);
         roll = again; u.advanceRerolled = true;
       }
+    }
+    if (onDuty(g, u, 'errant') && roll <= 3 && !u.advanceRerolled) {
+      const again = d6(g);
+      say(g, u.owner, `<b>${u.name}</b> re-rolls the advance (Errant's Duty): <span class="dice">${roll} → ${again}</span>`);
+      roll = again; u.advanceRerolled = true;
     }
     if (g.rules.full && kw(u, 'KHORNE BERZERKERS') && canStrat(g, u.owner, 'frenzy', u)) {
       const need = Math.min(...g.units.filter(o => o.owner !== u.owner && onTable(o) && !o.merged).map(o => g.gap(u, o)), 99);
@@ -864,7 +887,7 @@ const ARMY_RULES = (() => {
   /** Is the unit still eligible to charge after this kind of move? */
   function chargeAfter(g, u, mode) {
     if (!g.rules) return false;
-    if (mode === 'advance') return riled(g, u) || doctrine(g, u, 'assault') || (u.frenzyTurn != null && u.frenzyTurn === (g.turnNo || 0));
+    if (mode === 'advance') return riled(g, u) || doctrine(g, u, 'assault') || onDuty(g, u, 'lancer') || (u.frenzyTurn != null && u.frenzyTurn === (g.turnNo || 0));
     if (mode === 'fallback') return doctrine(g, u, 'tactical') || (det(g, u.owner, 'solar watch') && kw(u, 'ADEPTUS CUSTODES'));
     return false;
   }
@@ -872,7 +895,7 @@ const ARMY_RULES = (() => {
   const freeAdvance = (g, u) => !!(g.rules && g.rules.full && kw(u, 'KHORNE BERZERKERS') && canStrat(g, u.owner, 'frenzy', u));
   const shootAfterFallBack = (g, u) => !!(g.rules && (doctrine(g, u, 'tactical') || (u.spearTurn != null && u.spearTurn === (g.turnNo || 0))));
   /** Does every ranged weapon the unit has count as an Assault weapon? */
-  const assaultAll = (g, u) => !!(g.rules && (riled(g, u) || doctrine(g, u, 'devastator')));
+  const assaultAll = (g, u) => !!(g.rules && (riled(g, u) || doctrine(g, u, 'devastator') || onDuty(g, u, 'errant')));
   function moveBonus(g, u) {
     if (!g.rules) return 0;
     let m = 0;
@@ -932,6 +955,8 @@ const ARMY_RULES = (() => {
     if (r.chivalric) {
       e('Strength from Exile', 'att', null, { state: 's:exile' }, { rrHit: 1, rrWound: 1 });
       e('Survivor of Strife', 'def', 'R', { state: 's:survivor', sGtT: true }, { wound: -1 });
+      e("Paladin's Duty", 'att', null, { state: 'd:paladin' }, { grant: ['Lethal Hits'] }, ['ARMIGER']);
+      e("Paladin's Duty", 'att', 'M', { state: 'd:paladin' }, { grant: ['Lance'] }, ['ARMIGER']);
     }
     if (r.doctrines) {
       e('Methodical Brutality', 'att', null, { state: 's:brutal' }, { grant: ['Sustained Hits 1'] });
@@ -965,6 +990,7 @@ const ARMY_RULES = (() => {
     const id = s.slice(2);
     if (s[0] === 'b') return blessed(g, self, id);
     if (s[0] === 'k') return inKatah(g, self, id);
+    if (s[0] === 'd') return onDuty(g, self, id);
     if (s[0] === 'p') return !!g.rules.full && g.units.some(o => o.owner === self.owner && onTable(o) && named(o, 'driven by ultimate rage') && (o === self || g.gap(self, o) <= 6));
     if (s[0] === 'w') return !!(self.wrath && self.wrath.id === id && self.wrath.turn === (g.turnNo || 0) && self.wrath.phase === g.phase);
     if (s[0] === 's') {
@@ -1099,6 +1125,11 @@ const ARMY_RULES = (() => {
     'wrathful presence': 'Driven by Ultimate Rage is always the aura chosen (Overwhelming Wrath is not played)',
     'driven by ultimate rage': 'World Eaters within 6" re-roll melee hit rolls of 1 and wound rolls of 1',
     'blood surge': 'a surge move of D6+2" toward the closest enemy after losing a model to shooting (js/engine.js, 21.02)',
+    "lancer's duty (bondsman)": 'lent each Command phase to one Armiger within 12": it may charge after advancing',
+    "errant's duty (bondsman)": 'lent each Command phase to one Armiger within 12": advance re-rolled, every gun an Assault weapon',
+    "paladin's duty (bondsman)": 'lent each Command phase to one Armiger within 12": Lethal Hits, and Lance in melee',
+    "keep huntin'!": 'once a battle round in the Movement phase: one Beast Snagga unit within 6" is riled up and no longer battle-shocked',
+    'makari, hoist dat banner!': 'once a battle in the Movement phase: as many Ork units as the battle round number are riled up',
     'strength from exile': '1 CP when a Knight with no friend within 9" is selected to shoot or fight: re-roll hit rolls of 1 and wound rolls of 1',
     'survivor of strife': '1 CP when a Knight is shot at: -1 to wound for attacks whose Strength beats its Toughness',
     'full tilt': '1 CP when a Knight advances: 6" with no roll, or 9" for an Armiger or a Destrier',
@@ -1190,7 +1221,7 @@ const ARMY_RULES = (() => {
 
   const api = {
     STRATS, WARLORD_CP, warlordOf, init, beginBattle, startRound, startTurn, endTurn, endRound, onKill, startFight, onAttack, rerolls, carnage,
-    onDestroyed, onCharge, onMoveEnd, endPhase, forceDesperate, extraHazards, onFallBack, afterShot, hazardMod, surgeFlat, freeAdvance,
+    onDuty, onDestroyed, onCharge, onMoveEnd, endPhase, forceDesperate, extraHazards, onFallBack, afterShot, hazardMod, surgeFlat, freeAdvance,
     advanceRoll, chargeBonus, chargeReroll, chargeAfter, shootAfterFallBack, assaultAll, moveBonus, pileMax, ocBonus, ldBonus,
     inv, fnpMortal, keepsHidden, fx, holds, plays, has, riled, rilers, rile, useKatah, inKatah, blessed, quality, doctrine,
     blessingOptions, payable, summary, ask, fallback,

@@ -203,6 +203,26 @@ console.log('== Knights ==');
   ok(r.lost === 2, 'an Armiger goes off on a 3', r.lost);
 }
 
+{
+  const LANCER  = ONE({ id: 'kl', name: 'Lancer', w: 22, t: 12, kw: IK.concat('TITANIC'), abilities: [CC, A("Lancer's Duty (Bondsman)")] });
+  const PALADIN = ONE({ id: 'kp', name: 'Paladin', w: 22, t: 12, kw: IK.concat('TITANIC'), abilities: [CC, A("Paladin's Duty (Bondsman)")] });
+  const ERRANT  = ONE({ id: 'ke', name: 'Errant', w: 22, t: 12, kw: IK.concat('TITANIC'), abilities: [CC, A("Errant's Duty (Bondsman)")] });
+  const ARM2 = ONE({ id: 'a2', name: 'Armiger Two', kw: IK.concat('ARMIGER'), abilities: [CC] }), ARM3 = ONE({ id: 'a3', name: 'Armiger Three', kw: IK.concat('ARMIGER'), abilities: [CC] });
+  const g = game([LANCER, PALADIN, ERRANT, ARMIGER, ARM2, ARM3], [FOE], { detA: ['Freeblade Company'], detB: [], chooser: (gg, p, q) => q.options ? q.options[0] : undefined });
+  const [l, pa, e, a1, a2, a3] = ['Lancer', 'Paladin', 'Errant', 'Armiger', 'Armiger Two', 'Armiger Three'].map(n => unit(g, n, 0)), f = unit(g, 'Foe', 1);
+  put(l, 10, 10); put(a1, 10, 18); put(pa, 30, 10); put(a2, 30, 18); put(e, 50, 10); put(a3, 50, 36); put(f, 30, 40);
+  at(g, 0, 'command', 2); R.startTurn(g, 0);
+  ok(a1.duty && a1.duty.id === 'lancer' && R.chargeAfter(g, a1, 'advance') && !R.chargeAfter(g, a2, 'advance'), "Lancer's Duty: the Armiger within 12\" may charge after advancing");
+  const x = g.fxFor(a2, f, GUN, false), m = g.fxFor(a2, f, FIST, true);
+  ok(a2.duty.id === 'paladin' && x.grant.includes('Lethal Hits') && !x.grant.includes('Lance') && m.grant.includes('Lance'), "Paladin's Duty: Lethal Hits on every weapon, Lance on the melee ones");
+  ok(!a3.duty && !R.assaultAll(g, a3), 'an Armiger more than 12" from its Knight gets nothing');
+  put(a3, 50, 18); g.turnNo = 4; R.startTurn(g, 0);
+  ok(a3.duty.id === 'errant' && R.assaultAll(g, a3), "Errant's Duty: every gun an Assault weapon");
+  dice(g, 5); ok(R.advanceRoll(g, a3, 2) >= 5, 'and a low advance roll is made again');
+  g.turnNo = 6;
+  ok(!R.assaultAll(g, a3) && !R.chargeAfter(g, a1, 'advance'), 'a duty lasts until the next Command phase and no longer');
+}
+
 /* ================================================ Medusa's Wrath, Phobos */
 console.log('== Space Marines ==');
 {

@@ -3059,3 +3059,30 @@ what the AI would have done. They are the browser's own blocking boxes because t
 needed before the dice are rolled. Checked in the real page: a whole game with army rules, the
 December slate and model sight, player 1 asked 17 times and the AI answering the rest, ran to the
 end in 49 seconds with no page errors. Which dice of a Blessings roll to re-roll is still the AI's.
+
+### The Knights' duties, and a correction to the checklist
+
+The last entry said the comparison tilted toward Chop because the other lists' datasheet rules were
+mostly unplayed. Two things since.
+
+- **The checklist under-counted the Orks.** Keep Huntin'! and Makari, Hoist Dat Banner! have been
+  played by the AI since army rules first went in (`rilers` and `rile` in `js/armyrules.js`); the
+  checklist did not know their names and listed them as waiting. It knows now.
+- **The Knights' three Bondsman duties are played**: Lancer's (an Armiger may charge after
+  advancing), Errant's (advance re-rolled, every gun an Assault weapon) and Paladin's (Lethal Hits,
+  and Lance in melee). Each is lent in the Command phase to one Armiger within 12" until the next.
+  The army data carries what each duty does. That it is given in the Command phase, to one Armiger
+  within 12", one duty to an Armiger at a time, is the codex's Bondsman rule **as I remember it**,
+  not read from a page here: check it. `tests/oppstratrun.js` is 76 assertions.
+
+Measured, same seeds: Chop against the Knights 38-22, 63% [51, 74], from 33-25-2. Paired, the
+Knights' margin moved by -0.5 VP a game [-7.9, +6.9]: nothing. The Armigers did use the extra
+reach (Full Tilt went from 0.2 to 0.9 uses a game) and it did not turn into points. The Orks run
+was repeated as a check and came back identical, game for game, as it should with no Ork rule
+changed. With this run the four lists that are not the mirror pool to 191 of 240, 80% [74, 84].
+
+Still unplayed on the other lists' datasheets: the Knight Errant's Mysterious Guardian, Trajann's
+Moment Shackle, the Shield-Captain's two once-a-battle abilities, the Prosecutors' Purity of
+Execution, the Runtherds' That'll Learn Ya, and fourteen on the Iron Hands list (Feirros, Caanok
+Var, the Techmarine, the Librarian, the Incursors' mine and auspex, the Eliminators' ammunition,
+the Invictor and the Thunderstrike). The Iron Hands number is the one these would move most.

@@ -1499,6 +1499,11 @@ const AI = (() => {
   }
   function abilityChoice(g, p, q) {
     const u = q.unit, foes = g.units.filter(e => e.owner !== p && !e.dead && e.deployed && !e.merged && !e.embarkedIn);
+    if (q.id === 'duty') {                       // to the Armiger nearest the fight; the one that lets it run, to the furthest
+      const near = a => foes.reduce((m, e) => Math.min(m, g.gap(a, e)), 99);
+      const by = q.options.slice().sort((a, b) => near(a) - near(b));
+      return (q.duty === 'errant' ? by[by.length - 1] : by[0]) || null;
+    }
     if (q.id === 'unleash')                      // free: the newcomer with the most to lose
       return q.options.slice().sort((a, b) => (bigPrize(b) ? 1 : 0) - (bigPrize(a) ? 1 : 0) || woundsLeft(b) - woundsLeft(a))[0] || null;
     if (q.id === 'possessed') {                  // once a battle: on the first fight against something worth it
