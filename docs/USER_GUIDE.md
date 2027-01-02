@@ -230,6 +230,10 @@ Two switches change what you watch. Both are off until you tick them, and both a
   on a unit in a phase (15.01). World Eaters have all nine of theirs and most of their datasheet
   rules; the Knights, Space Marines, Custodes and Orks lists have between four and
   six each. `node tools/fx_report.js` says which, and the ledger what the rest would change.
+  **Ask me for** (next to the tick box) puts you in front of one side's choices, or both: a
+  stratagem or an ability becomes an OK / Cancel box, a list (which Blessings, which enemy unit)
+  becomes a numbered prompt, and each says what the AI would have done. Leave it on "neither side"
+  and the AI answers for both. Which dice of a Blessings roll to roll again stays with the AI.
   With army rules on, a list that names its Warlord also earns that Warlord's Command point:
   one at the start of each battle round while the Warlord is not destroyed, if its datasheet
   carries the ability (Strategic Commander, or a codex's own name for it).

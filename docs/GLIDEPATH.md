@@ -3049,3 +3049,13 @@ in 300 games, which says the AI's rule for them is too narrow, not that they are
   not go out of its way to kill the lord first. A player would.
 - Berzerker Frenzy sets the champion back up where he fell, pushed straight out of Engagement
   Range when his whole unit died with him. "As close as possible" is not searched for.
+
+### A person can make these choices now
+
+"No picker, so the AI chooses for both sides" has been an open item since army rules went in.
+Battle Setup has an **Ask me for** list (neither side, player 1, player 2, both). For the side
+chosen, a stratagem or an ability is an OK / Cancel box and a list is a numbered prompt; each says
+what the AI would have done. They are the browser's own blocking boxes because the answer is
+needed before the dice are rolled. Checked in the real page: a whole game with army rules, the
+December slate and model sight, player 1 asked 17 times and the AI answering the rest, ran to the
+end in 49 seconds with no page errors. Which dice of a Blessings roll to re-roll is still the AI's.

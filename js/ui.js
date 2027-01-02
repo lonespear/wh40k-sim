@@ -3450,6 +3450,11 @@ function aiAuto(on) {
     rules.checked = !!LS.get('wh40k.armyRules', false);
     rules.onchange = e => LS.set('wh40k.armyRules', !!e.target.checked);
   }
+  const askMe = $('#sel-askme');
+  if (askMe) {
+    askMe.value = LS.get('wh40k.askMe', 'none');
+    askMe.onchange = e => LS.set('wh40k.askMe', e.target.value);
+  }
   const slate = $('#tog-slate');
   if (slate) {
     slate.checked = !!LS.get('wh40k.slateDec2026', false);
@@ -3766,3 +3771,45 @@ function addCxUnit() {
 $$('.btn.tool')[0].classList.add('active');
 goto('menu');
 initMFM();
+
+
+/* ---- who answers an army's own choices ----------------------------------------------------------
+   js/armyrules.js asks a chooser each time an army has a decision of its own to make: a detachment
+   stratagem, a once-a-battle ability, which Blessings to take. js/ai.js answers for both sides.
+   "Ask me for" on Battle Setup puts a person in front of one side or both: a yes-or-no question
+   becomes a confirm box and a list becomes a numbered prompt, each saying what the AI would have
+   done. The answer has to come back before the dice are rolled, which is why these are the
+   browser's own blocking boxes and not a panel. Choices with no list to pick from (which dice of
+   a Blessings roll to roll again) stay with the AI. */
+(function () {
+  if (typeof ARMY_RULES === 'undefined' || typeof AI === 'undefined' || typeof window === 'undefined') return;
+  const NAMES = {};
+  (ARMY_RULES.BLESSINGS || []).forEach(b => { NAMES[b.id] = b.name; });
+  const pretty = o => typeof o === 'string' ? (NAMES[o] || o.charAt(0).toUpperCase() + o.slice(1)) : String(o);
+  const label = o => o == null ? 'none' : Array.isArray(o) ? (o.length ? o.map(label).join(' + ') : 'nothing') : (o.unit ? o.unit.name : (o.name || pretty(o)));
+  const same = (a, b) => a === b || (Array.isArray(a) && Array.isArray(b) && a.join('|') === b.join('|'));
+  const RULE = { ability: 'An ability', blessings: 'Blessings of Khorne', waaagh: 'Call the Waaagh!', katah: "Martial Ka'tah",
+                 oath: 'Code Chivalric', doctrine: 'Combat Doctrines', wrath: 'Wrath of Khorne' };
+  APP.asked = 0;
+  ARMY_RULES.chooser = function (g, p, q) {
+    const ai = AI.ruleChoice(g, p, q);
+    const who = LS.get('wh40k.askMe', 'none');
+    if (who === 'none' || (who !== 'both' && String(p) !== who)) return ai;
+    const S = q.rule === 'strat' && ARMY_RULES.STRATS[q.id];
+    const what = S ? `${S.n} — ${S.cp} CP, and you have ${g.cp[p]}`
+                   : (RULE[q.rule] || q.rule) + (q.id ? ': ' + pretty(q.id) : '') + (q.kind ? ' (' + q.kind + ')' : '');
+    const on = (q.unit ? '\nUnit: ' + q.unit.name : '') + (q.target ? '\nAgainst: ' + q.target.name : '') + (q.attacker ? '\nAttacked by: ' + q.attacker.name : '');
+    const head = `Player ${p + 1} — round ${g.round}, ${g.phase} phase\n${what}${on}`;
+    APP.asked++;
+    if (Array.isArray(q.options) && q.options.length) {
+      const i = q.options.findIndex(o => same(o, ai)), none = Array.isArray(q.options[0]) ? [] : null;
+      const ans = window.prompt(`${head}\n\n${q.options.map((o, k) => `${k + 1}. ${label(o)}`).join('\n')}\n0. none of these\n\nThe AI would pick ${i + 1}. Type a number.`, String(i + 1));
+      if (ans == null || ans === '') return ai;
+      const n = parseInt(ans, 10);
+      return n === 0 ? none : (q.options[n - 1] !== undefined ? q.options[n - 1] : ai);
+    }
+    if (typeof ai === 'boolean' || q.rule === 'strat' || q.rule === 'ability')
+      return window.confirm(`${head}\n\nOK to use it, Cancel to pass. The AI would ${ai ? 'use it' : 'pass'}.`);
+    return ai;
+  };
+})();
