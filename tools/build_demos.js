@@ -162,6 +162,9 @@ for (const f of files) {
     g = new E.Game({
       size: 2000, rounds: t.config.maxRounds || 5, seed: t.seed,
       missionId: t.config.missionId, deployId: t.config.deployId, layoutId: t.config.layoutId,
+      sight: t.config.sight,                       // 06.01 — the rule it was played under; older tapes name none
+      armyRules: t.config.armyRules === 'full' ? 'full' : !!t.config.armyRules,   // army rules as written; older tapes played none
+      slate: t.config.slate || null,               // the rules update; older tapes were played at launch rules
       armies: [JSON.parse(JSON.stringify(t.armies[0])), JSON.parse(JSON.stringify(t.armies[1]))],
     });
   } catch (e) { console.error(`  ${f}: could not rebuild — ${e.message}`); continue; }

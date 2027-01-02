@@ -159,5 +159,16 @@ console.log('\n== Leader target lists, in the forms the catalogues really use ==
      'a real one is');
 }
 
+/* ---- the Warlord mark: the list says who it is, and the engine pays on nothing else ---- */
+{
+  ok(parsed.units.every(u => !u.warlord) && res.army.units.every(e => !e.warlord), 'a roster that names no Warlord imports none');
+  const doc = JSON.parse(require('fs').readFileSync('tests/nr/roster_export.json', 'utf8'));
+  const p2 = NR.parse(doc);
+  const marked = p2.units.filter(u => u.warlord);
+  ok(marked.length === 1, 'a roster export names exactly one Warlord', marked.map(u => u.name));
+  const kept = NR.toArmy(p2).army.units.filter(e => e.warlord);
+  ok(kept.length === 1, '  and the army built from it still names one', kept.map(e => e.name));
+}
+
 console.log(fails ? `\n${fails} FAILURE(S)` : '\nall attachment checks passed');
 if (fails) process.exitCode = 1;

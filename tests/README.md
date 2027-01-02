@@ -172,6 +172,61 @@ pinned properly, in `strat_body.js`, and was checked to fail against the pre-fix
     node tests/seedrun.js       # seeded determinism, and replay across save/resume
     node tests/envrun.js        # js/env.js — observation, action mask, reproducible episodes
     node tests/airun.js         # the AI opponent: legal play, and it beats random
+    node tests/h67run.js        # AI switches H6 (standoff from where a charger can reach) and
+                                #   H7 (damage beyond one model's wounds is lost): the arithmetic
+    node tests/sightrun.js      # Game.SIGHT = 'models' (06.01, 04.02, 13.10): sight between
+                                #   models on a hand-built table where every answer is worked
+                                #   out on paper, only the models that can see fire, and the
+                                #   default centre ray is untouched by switching it on and off
+    node tests/pvprun.js        # AI switches H8 ride, H9 stage, H10 ingress (and pvp, all
+                                #   three): a squad gets out of its transport when a charge
+                                #   is on, a melee unit stands off, a reserve arrives in the
+                                #   opponent's turn; and a battle with a loaded transport
+                                #   saves and undoes
+    node tests/decrun.js        # AI switches H11 deploy, H12 cards, H13 reroll: cheap units
+                                #   are set up first and the dearest last, wholly inside the
+                                #   zone; hiding is worth what the enemy's guns are worth;
+                                #   scout moves come after the roll for first turn and a
+                                #   driver may choose them; a card in hand raises the square,
+                                #   objective, kill or action it pays for, by the engine's own
+                                #   scorer, and no card outside the AI's list of position
+                                #   cards moves when a unit does; a charge that fell short is
+                                #   re-rolled for 1 CP and one that was made never is. The
+                                #   card tests skip, and say so, without the transcribed cards
+    node tests/rulesrun.js      # the army rules (js/armyrules.js): which dice buy which of the
+                                #   six World Eaters gifts, the roll each battle round and what
+                                #   each gift does; Ork advance re-rolls, riled up, the war cry,
+                                #   leaders who rile; Custodes readied units and five stances;
+                                #   the Knights' oath, deeds, qualities and honour; the three
+                                #   Space Marine doctrines and a detachment's single re-roll;
+                                #   the AI's choices are legal; a game that was not asked for
+                                #   army rules plays none; one that was saves, loads and replays
+    node tests/oppstratrun.js   # Deadly Demise (24.08), one stratagem on a unit in a phase (15.01), and the
+                                #   detachment stratagems of the Knights, Space Marines, Custodes and Orks
+                                #   lists: what each costs, when it is offered, and what it does to the dice
+    node tests/detstratrun.js   # a detachment's own stratagems and the choices on datasheets and
+                                #   enhancements (js/armyrules.js): +1 AP after a charge, -1
+                                #   Damage when targeted, a Blessings roll for a Character kill,
+                                #   an objective kept by the dead, a champion's extra Attack,
+                                #   every Blessing for one unit, a charge rolled again, a lord's
+                                #   frenzy; each costs what it costs, once a phase, only for its
+                                #   detachment, only when asked; a saved battle remembers them
+                                #   and the rest of World Eaters' rules: mortal wounds shrugged off, a
+                                #   fall back made desperate, an advance that still charges, a longer
+                                #   surge, the Betrayer, Rage Eternal, Unleash Wrath, the primarch's aura
+    node tests/modelsrun.js     # the figures on the 3D table (js/models3d.js), without a browser:
+                                #   keywords, size and weapons decide the figure; a squad is
+                                #   drawn with the weapon most of it carries and its special
+                                #   weapon on the right number of models; every kind builds in
+                                #   every pose with finite numbers; a figure reports its height
+    node tests/slaterun.js      # the 9 December 2026 update: a game names the rules update it
+                                #   is played at and one that names none is at launch rules;
+                                #   hiding in light terrain; a gun that ignores cover against
+                                #   Stealth; the Warlord's Command point under its four names,
+                                #   paid in reserves and not when destroyed
+    node tests/steprun.js       # a battle stepped one AI phase at a time (the game screen's
+                                #   "AI phase" button) ends on the same score, board and
+                                #   dice as one run in a single call; an AI phase undoes
     node tests/recrun.js        # the recorder: a transcript REPRODUCES the game — zero
                                 #   refusals on replay, identical final state, and the
                                 #   engine (not the drivers) owns u.shot

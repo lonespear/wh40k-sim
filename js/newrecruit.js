@@ -401,9 +401,15 @@ const NR = (() => {
       .filter(a => /^leading$/i.test(String(a.name || '')))
       .map(a => a.to || a.from).filter(Boolean);
 
+    /* The list names its Warlord as a selection called "Warlord" under the unit
+       (or under the model in it). The engine pays a Warlord's Command point on
+       that and nothing else, so a list that loses the mark loses the point. */
+    const isWarlord = s => (s.selections || []).some(x => /^warlord$/i.test(String(x.name || '').trim()) || isWarlord(x));
+
     return {
       name: sel.name || 'Unnamed unit',
       rosterId: sel.id || null,
+      warlord: isWarlord(sel),
       leads: leadRel(sel.associations),
       ledBy: leadRel(sel.incomingAssociations),
       role, nrRole: primary ? primary.name : role,
@@ -757,6 +763,8 @@ const NR = (() => {
     roster.units.forEach((u, i) => {
       const entry = army.units[i];
       if (!entry) return;
+      // the Warlord mark: a selection in a JSON export, a bullet in a text one
+      if (u.warlord || (u.wargear || []).some(w => /^warlord$/i.test(String(w).trim()))) entry.warlord = true;
       const hosts = (u.leads || []).map(id => byRosterId.get(id))
                                    .filter(x => x != null && x !== i);
       if (hosts.length) entry.leads = hosts;

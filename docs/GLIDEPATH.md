@@ -841,7 +841,14 @@ would close the loop for real-world use.
 - **A rules-text search UI.** The rules are extracted and readable; a search box over 129
   sections is a day of work for something a PDF reader already does.
 - **Multiplayer / networking.** Hotseat plus batch simulation covers the stated use.
-- **3D or model-accurate rendering.** The abstraction level is deliberate.
+- **Model-accurate rendering.** The abstraction level is deliberate.
+  *Amended 2027-01-01.* This line used to read "3D or model-accurate rendering". A 3D **view**
+  was added to the battle screen on that date (`js/view3d.js`), so the first half no longer holds
+  and is struck rather than left standing beside code that contradicts it. The second half does
+  hold: the view draws the abstraction as it is — one oriented footprint per unit, the engine's
+  derived model positions, the engine's heights — and feeds nothing back to the rules. It also
+  brought the repo's first third-party code (three.js, vendored, loaded on demand), which is a
+  cost against "no dependency, no build step" and is recorded here as one.
 
 ---
 
@@ -1845,3 +1852,1315 @@ mission cards and are still tracked; they are the same kind of content as `layou
 scoring cannot run without them. That is a decision, not an oversight. And the charge "no room"
 31% → 6% figure, quoted in the simplifications list, has no run recorded anywhere; it is now
 marked as uncited rather than repeated as a measurement.
+
+---
+
+## Addendum, 2027-01-01 — Chop went 60-0 against a GT-winning gunline, and two AI fixes barely moved it
+
+The six armies of `data/chop/armies.json` were put on the 20 published cards with each player's
+own primary for the first time (seats swapped, seed 11, `tools/matchup.js`). Chop is a World Eaters
+list; the other five are lists that placed first to fourth at events of 35 to 91 players.
+
+| Chop against | result | win rate |
+|---|---|---|
+| Iron Hands gunline | 60-0 | 100% [94, 100] |
+| Orks, rigs and planes | 60-0 | 100% [94, 100] |
+| Imperial Knights | 58-1, 1 drawn | 98% [91, 100] |
+| Custodes | 58-2 | 97% [89, 99] |
+| World Eaters (the near-mirror) | 21-39 | 35% [24, 48] |
+
+**No list that wins a 46-player GT loses sixty games in sixty.** The one army that beats Chop is
+the other World Eaters list, which says the result is about how World Eaters are modelled and not
+about Chop. §3D measured a 73% melee share across archetypes on the invented boards; for this one
+melee list on the cards the skew is far beyond that.
+`tools/diagnose.js` was written to find out why. It found three things. The first is measured in win
+rate; the second is measured in sight lines and its effect on win rate is not yet known; the third
+is two policy changes, each tried and each worth little.
+
+### 1. The rules are lopsided, and that is most of it against everything but the gunline
+
+`--strip approx` removes effects applied under a stated simplification (an army rule played as
+always on); `--strip fx` removes every read or encoded effect and leaves core rules and weapon
+profiles. 40 games each.
+
+| Chop against | all rules | `--strip approx` | `--strip fx` |
+|---|---|---|---|
+| Imperial Knights | 98% | 79% [64, 89] | **53% [37, 67]** |
+| Custodes | 97% | 74% [59, 85] | 68% [52, 80] |
+| Iron Hands | 100% | 90% [77, 96] | 80% [65, 90] |
+
+Against Knights the whole of the skew is rules: with none, the pairing is a coin flip. Chop's
+Blessings of Khorne are played as Sustained Hits and Lethal Hits every round, and no opponent has
+its army rule, its detachment rule or a single faction stratagem. That is a modelling debt, not an
+AI one, and no policy change will pay it.
+
+### 2. On the cards a gunline sees a seventh of what is in range
+
+Iron Hands, special rules stripped, 12 games, per shooting phase: the wounds the army could expect
+with every gun on its best target **in range**, the same requiring **line of sight**, and what it
+**dealt**.
+
+| round | in range | in sight | dealt |
+|---|---|---|---|
+| 1 | 65.7 | 33.6 | 14.3 |
+| 2 | 81.8 | 24.2 | 12.5 |
+| 3 | 51.8 | 27.2 | 11.8 |
+
+Over 3,362 (gun unit, enemy in range) pairs, `hasLos` saw **15%**. It casts one ray, unit centre
+to unit centre. Asked of up to six derived model positions a side (`Game.modelPoints`) — any model
+to any model, which is what "can this unit see that one" means on a table — the same pairs come
+to **24%**. The single ray costs a gunline about a third of its sight lines, and whether 13.09 to
+13.11 are otherwise read correctly could not be checked here: `data/rules_core.json` was not in
+this workspace. **This is the open question with the most riding on it**, and it is an engine
+question.
+
+Chop, meanwhile, charged in round 1 in 12 games of 12. At the start of its Movement phase 31% of
+the gunline stood inside 12" of a melee unit and 84% inside that unit's Move + 12".
+
+### 3. Two changes to `js/ai.js`, both measured, both left OFF
+
+**H6 `standoff`.** The standoff term only costs a shooting unit for enemies inside 12" now; a
+charge is declared after a move, so the distance that matters is the gap less the charger's Move.
+H6 uses that, in movement and at set-up. On for the Iron Hands seat only, same 60 seeds, paired:
+
+| | base | H6 | paired difference |
+|---|---|---|---|
+| Iron Hands units left | 3.15 | 5.80 | **+2.65 [+1.54, +3.76]** |
+| Iron Hands VP | 36.97 | 33.53 | -3.43 [-7.41, +0.54] |
+| VP margin | -42.43 | -47.17 | -4.73 [-11.28, +1.81] |
+| games won | 0 | 1 | |
+
+It survives and it does not score. That is the trade the comment in `posScore` predicted ("this AI
+should be willing to trade, otherwise it never leaves its deployment zone"), now with a number on
+it. **Off.**
+
+**H7 `modelCap`.** `weaponDamage` multiplied unsaved wounds by mean Damage, as if a lascannon's six
+could be spent on three Berzerkers; 05.04 loses the excess and the engine does. Every volley and
+swing of those 12 games, what the model expected (capped at the wounds the target had) against
+what came off:
+
+| | n | actual / expected | with H7 |
+|---|---|---|---|
+| shooting into squads of 1-3 wound models | 187 | **0.54** | 0.84 |
+| shooting into big or single models | 105 | 0.89 | 0.78 |
+| melee into squads | 134 | 0.90 | 0.90 |
+| melee into big or single models | 209 | 0.92 | 0.93 |
+
+The estimate was nearly double the truth for exactly one case, and it is the case a gunline is
+made of. H7 is E[min(Damage, wounds per model)]. On results, 60 paired games, all rules on:
+
+| H7 on for | Iron Hands wins | VP margin, paired | Iron Hands units left |
+|---|---|---|---|
+| Iron Hands only | 3 of 60 | -0.15 [-6.84, +6.54] | +0.10 [-0.76, +0.96] |
+| both seats | 7 of 60 | +5.77 [-0.65, +12.19] | +0.97 [+0.05, +1.88] |
+
+A corrected estimate that barely moves the result is the pattern of the 2026-09-11 addendum (H1, H2
+and H5) again: refining a choice the AI was already making is worth little. It is **off by default** because a default is earned on
+`tools/duel.js` over the corpus, which this workspace did not have — `node tools/duel.js --heur
+modelCap --games 600` is the run that decides it. It is the better estimate either way.
+
+### What this says to do next, in order
+
+1. **Level the rules.** Blessings of Khorne as written, and each opponent's army rule. Cause 1 says this
+   is worth more than everything else here put together against three of the four armies.
+2. **Decide the sight rule** against the text of 13.09 to 13.11.
+3. Only then the policy — and by the 2026-09-11 pattern and H6/H7 above, the gains are in things the AI
+   does not do at all (screening, holding a counter-charge, the faction stratagems), not in
+   re-weighting what it does.
+
+One gap in the cards: none of the 20 is Purge the Foe against Purge the Foe, which is the pairing
+for four of these five opponents. Batch runs cycle all 20.
+
+## Addendum, 2027-01-01 (later) — the sight rule was wrong, the fix is worth more than any AI change here, and H7 is null on the corpus
+
+The whole local repository arrived the same afternoon: `data/rules_core.json`, the compendium and the
+cached corpus. That closed the three things the entry above could not do. With the compendium in
+place all 42 suites of `npm run test:fast` pass (the four that failed this morning needed it); with
+`tests/sightrun.js` it is 43.
+
+### 1. What the text says about sight, and what `hasLos` does
+
+Read against `data/rules_core.json`:
+
+- **06.01** draws line of sight between **models**, from any part of one to any part of the other.
+- **13.10** makes two models unseen only if **every** line between them crosses an obscuring area
+  that neither stands in. One clear line is enough.
+- **04.02** requires a target to be visible **to the model that has the weapon**. Models that
+  cannot see do not shoot.
+- **13.09** (Hidden) and **13.11** (Solid) are read correctly as far as they go. Two small gaps, not
+  touched here: Hidden is asked of the whole unit (`whollyInArea`) where the text asks it of each
+  model, and Solid blocks at every height where the text stops at 3" from the ground, so a unit on
+  a deck sees less through a ruin than the rules allow.
+
+`hasLos` draws one line, unit centre to unit centre, and a unit that can see fires every model.
+That is wrong against 06.01, 13.10 and 04.02 at once, and almost always in the same direction: it
+denies sight the rules allow.
+
+### 2. `Game.SIGHT = 'models'`, off by default
+
+`js/engine.js`. Each unit gets sight points: its derived model positions (`modelPoints`), or for a
+single large model its centre and eight points of its footprint, all inside its base. A unit is
+visible if any point of one has a clear line to any point of the other, with 13.10's exemption
+applied per point. `sightShare` is the fraction of the firer's models that have such a line;
+`attackCount` scales a ranged weapon's bearers by it and the attack log says so. The AI reads the
+same share in `posScore` and when it picks a target, so it does not think a squad with one model
+round a corner fires ten.
+
+Not modelled: the width of an infantry base (0.6"), other units blocking sight, and the two gaps in
+section 1. It is a static, not a game option, because a recording and a save do not carry it yet;
+it is for the headless tools (`--sight models` on `matchup.js` and `diagnose.js`) until they do.
+With the switch off `tools/matchup.js` prints byte-identical output to the commit before.
+`tests/sightrun.js` (38 assertions) works the geometry on a hand-built table.
+
+On the same 3,362 (gun unit, enemy in range) pairs as this morning: the centre ray sees **15%**, six
+single rays between model positions 24%, and the rule as built **38%**. The step from 24 to 38 is
+mostly "any part of that model" for vehicles and monsters.
+
+Iron Hands with special rules stripped, 12 games, expected wounds per shooting phase:
+
+| round | in range | in sight, centre | dealt, centre | in sight, models | dealt, models |
+|---|---|---|---|---|---|
+| 1 | 67.7 | 37.3 | 16.3 | 61.7 | 24.1 |
+| 2 | 83.5 | 30.6 | 15.4 | 62.6 | 26.2 |
+| 3 | 56.9 | 29.5 | 11.7 | 42.6 | 19.7 |
+
+("In range" is from the centre-ray games; it was 72.0, 78.6, 52.8 in the model-sight games.)
+
+**A correction to the entry above.** Its table in section 2 printed 65.7 / 33.6 / 14.3, 81.8 / 24.2 /
+12.5 and 51.8 / 27.2 / 11.8 for this pairing. Those three rows do not reproduce. The committed
+`tools/diagnose.js` gives the centre columns here on the same seed, with this morning's data and
+with today's, and so does the scratch script it was written from; the 15%, the 24% and the
+calibration table reproduce exactly. Where the printed rows came from could not be traced. The
+reading is unchanged: about half of what is in range is in sight, and about a fifth is dealt.
+
+### 3. What it does to results
+
+Chop against each list, 60 games, seed 11, the 20 published cards, the same seeds under both rules.
+Win rate over decisive games with a Wilson interval; the last column is the paired shift in VP
+margin toward the opponent.
+
+**All rules as encoded**
+
+| Chop against | centre ray | models | opponent's VP margin, paired |
+|---|---|---|---|
+| Iron Hands | 60-0, 100% | 53-7, **88% [78, 94]** | +14.2 [+7.2, +21.2] |
+| Imperial Knights | 58-1, 98% | 53-7, **88% [78, 94]** | +20.3 [+12.6, +28.0] |
+| Orks | 60-0, 100% | 53-7, **88% [78, 94]** | +17.9 [+11.0, +24.8] |
+| Custodes | 58-2, 97% | 58-2, 97% [89, 99] | +9.3 [+1.7, +16.9] |
+| World Eaters | 21-39, 35% | 26-33, 44% [32, 57] | -5.9 [-16.1, +4.2] |
+
+**`--strip approx`** (no effect that is applied under a stated simplification)
+
+| Chop against | centre ray | models | opponent's VP margin, paired |
+|---|---|---|---|
+| Iron Hands | 51-9, 85% | 40-20, **67% [54, 77]** | +12.3 [+4.0, +20.6] |
+| Imperial Knights | 46-13, 78% | 31-29, **52% [39, 64]** | +16.3 [+7.8, +24.7] |
+| Orks | 48-9, 84% | 34-21, **62% [49, 73]** | +15.8 [+8.0, +23.6] |
+| Custodes | 45-14, 76% | 43-16, 73% [60, 83] | +0.2 [-12.3, +12.7] |
+| World Eaters | 22-38, 37% | 27-33, 45% [33, 58] | -5.1 [-18.0, +7.9] |
+
+**`--strip fx`** (core rules and weapon profiles only)
+
+| Chop against | centre ray | models | opponent's VP margin, paired |
+|---|---|---|---|
+| Iron Hands | 48-11, 81% | 40-20, **67% [54, 77]** | +11.6 [+3.9, +19.3] |
+| Imperial Knights | 31-29, 52% | 26-33, 44% [32, 57] | +7.5 [+0.1, +15.0] |
+| Orks | 47-13, 78% | 46-12, 79% [67, 88] | +3.4 [-3.8, +10.6] |
+| Custodes | 40-20, 67% | 41-18, 69% [57, 80] | -5.4 [-16.1, +5.3] |
+| World Eaters | 22-37, 37% | 31-29, 52% [39, 64] | -7.3 [-17.3, +2.8] |
+
+Pooled over the four opponents that are not World Eaters, 240 games a cell:
+
+| | centre ray | models |
+|---|---|---|
+| all rules | 98.7% [96, 100] | 90.4% [86, 94] |
+| `--strip approx` | 80.9% [75, 85] | **63.2% [57, 69]** |
+| `--strip fx` | 69.5% [63, 75] | 64.8% [59, 71] |
+
+(The all-rules centre column is this morning's, re-run on the repository's own built data: the same
+five scores.)
+
+Three readings.
+
+1. **The sight rule is worth about 10 points of win rate against the three armies that shoot with
+   all rules on, and 18 to 26 with the simplified army rules off.** The paired VP margins separate
+   from zero for Iron Hands, Knights and Orks under every rule set but one (Orks with
+   `--strip fx`). Against Custodes, who fight, the win rate does not move. That is the size H6 and
+   H7 were looking for and did not find: it was in the engine.
+2. **The two causes stack.** Neither fix alone brings Chop below 80% against these four; together
+   they bring it to 63%, and the pairings spread out the way pairings do (52% into Knights, 73% into
+   Custodes) instead of all reading 100.
+3. **It is still not a forecast.** `--strip approx` leaves Chop with no Blessings of Khorne at all
+   and leaves every opponent without its army rule, and the AI on both sides is the same greedy one.
+   63% is what is left when the two known distortions are removed, not what Chop does at a table.
+
+### 4. H7 on the corpus: null
+
+`node tools/duel.js --heur modelCap --games 600 --workers 2`, eight corpus lists, the 20 cards, real
+primaries for all eight:
+
+| | W-L-D | win rate, decisive | total VP differential |
+|---|---|---|---|
+| H7 `modelCap` | 304-286-10 | 51.5% [47.5, 55.5] | -0.38 [-3.76, +3.00] |
+| A/A control (`--heur off`) | 305-292-3 | 51.1% [47.1, 55.1] | +0.49 [-2.88, +3.85] |
+
+H7 is not separated from the baseline and sits on top of the A/A control. **It stays off.** It is
+the better estimate and it does not make the AI win, which is the 2026-09-11 pattern a fourth time.
+(H6 was not duelled: the paired run above already said it survives and does not score.)
+
+### What this says to do next
+
+1. **Make the sight rule a game option** carried by the recording and the save, then decide whether
+   it becomes the default. Every number in this file was measured under the centre ray, so the
+   default is a decision about the ledger, not only about the engine.
+2. **The army rules, as written.** `data/pdf/` holds the faction packs, so Blessings of Khorne and
+   each opponent's army rule can be encoded from the source instead of stripped. Each
+   needs state the effects table does not have (a roll each round, a target chosen each turn).
+3. The policy, after both. The gains are still in what the AI does not do at all.
+
+## Addendum, 2027-01-01 (evening) — what a real game looks like, three things the AI never did, and transports broken three ways
+
+The ask changed from "who wins" to "does it play like two people": AI against AI, watchable on the
+3D table, as the ground a learned policy is later trained and judged on. A win rate cannot say
+that, so this entry adds the instrument first.
+
+### 1. `tools/playstyle.js`: the shape of a game, beside one real one
+
+It plays the same games `tools/matchup.js` does and reports, per side: what is held in reserve
+and when it arrives, what is embarked and whether it gets out, the round of the first charge and
+how many units charge each turn, how much of an army stands in the open or inside a likely
+charge after its first move, units lost and VP by round, and stratagems used.
+
+The last column is **one** real game between two experienced players, read off its published
+commentary: World Eaters against Adeptus Custodes, both Purge the Foe, "40k in 40m", Play On
+Tabletop, 17 November 2026. It finished 58-57. It is a yardstick for order of magnitude, not a
+distribution; `REF` in the tool says where each number comes from. In that game the melee army
+held its two hammer units off the table, kept its Berzerkers in their Rhino until the turn they
+charged, made no charge in round 1 and three in round 2, used Rapid Ingress, and scored more from
+secondary cards (30) than from the primary (27).
+
+### 2. Transports were broken three ways
+
+1. **In the data.** The engine knows a transport by one sentence ("...has a transport capacity of
+   N ..."). The six-army pack carried the TRANSPORT keyword and not the sentence, so ten Rhinos,
+   Impulsors and rigs were ordinary vehicles and their squads walked. `tools/pack_transports.js`
+   copies the sentence from the compendium; it changed 10 of 81 datasheets and nothing else.
+2. **In the AI.** With the data right, Chop's squad of eleven embarked and **never got out**: no
+   disembark in 12 games of 12. `takeDisembark` tried sixteen spots 1.8" and 2.7" from the
+   transport's centre, a squad that size is wider than that, and `disembarkLegal` refused all
+   sixteen. It is a fault of big squads only: in ten corpus games the 21 embarked squads, which
+   are smaller, made 20 Tactical and 1 Rapid disembark with the switch off, and none was aboard
+   at the end.
+3. **In the engine.** `Game.packUnit` wrote a transport's `cargo` and a passenger's `embarkedIn` as
+   live objects. They point at each other, so the first undo snapshot or autosave taken with
+   anything embarked threw "Converting circular structure to JSON". Found by letting the AI play
+   on the game screen. Packed by uid and re-linked now, as a leader and its bodyguard are.
+
+### 3. H8 `ride`, H9 `stage`, H10 `ingress`, and `pvp` for all three
+
+Per seat, default off, in `js/ai.js`. `tests/pvprun.js`, 46 assertions.
+
+- **H8 `ride`.** A spot that fits, and 18.04 read for what each mode is for: a melee squad takes a
+  Tactical Disembark (before its transport moves, so it may still move and charge) when that puts
+  a likely charge on something worth charging, and rides until then; a shooting squad gets out
+  where it can shoot. A loaded transport is drawn toward what its passengers want to reach.
+- **H9 `stage`.** A melee unit was paid for standing within 12" of a target and charged nothing for
+  standing where an enemy would charge it first. It now weighs the charge it can make next turn
+  (it moves, then charges) against the one each enemy can make on it in between.
+- **H10 `ingress`.** 15.07, which H5 left out for want of "a reason to prefer the opponent's turn".
+  The reason is the charge: arrive in your own Movement phase and the charge is a nine; arrive at
+  the end of theirs and you move first. One melee unit, 1 CP, where its next charge is likely.
+- **A unit's role** is judged by what it deals (`AI.fights`), not by its longest gun. The old test
+  calls a Custodian with a 24" spear a gun unit. H8 to H10 use the new one; nothing older moved.
+
+With every switch off, `tools/matchup.js` prints byte-identical output to the commit before.
+
+### 4. What it did
+
+Chop against each list, 60 games, seed 11, sight between models, `--strip approx`, the pack with its
+transports. Behaviours off, then on for **both** sides, the same seeds.
+
+| Chop against | off | on, both sides | opponent's VP margin, paired |
+|---|---|---|---|
+| Orks (three loaded rigs) | 39-20, 66% [53, 77] | 20-40, **33% [23, 46]** | **+14.9 [+7.1, +22.7]** |
+| Custodes | 38-22, 63% [51, 74] | 33-26, 56% [43, 68] | +7.3 [-7.0, +21.5] |
+| Iron Hands | 35-25, 58% [46, 70] | 40-20, 67% [54, 77] | **-11.5 [-20.4, -2.6]** |
+| World Eaters | 27-32, 46% [34, 58] | 27-33, 45% [33, 58] | +2.5 [-7.4, +12.5] |
+| Imperial Knights | 23-36, 39% [28, 52] | 24-35, 41% [29, 53] | -7.3 [-17.0, +2.4] |
+
+Pooled over the four that are not World Eaters: 56.7% [50, 63] off, **49.2% [43, 55]** on. The
+Orks pairing turns over: an army that exists to deliver squads by transport was being played
+with its squads locked inside.
+
+On the corpus, `node tools/duel.js --heur pvp --games 600 --workers 2 --sight models`:
+
+| | W-L-D | win rate, decisive | total VP differential |
+|---|---|---|---|
+| `pvp` (H8 + H9 + H10) | 311-281-8 | 52.5% [48.5, 56.5] | +2.90 [-0.50, +6.29] |
+| A/A control | 315-278-7 | 53.1% [49.1, 57.1] | +0.31 [-2.93, +3.55] |
+
+**Null.** But read the sample: of the eight lists the duel draws, **one** owns a transport and four
+own a melee unit that can Deep Strike, and the corpus squads already got out of their transports
+(section 2). The duel can see little of H8. H8, H9 and H10 were not duelled singly. **All stay off
+by default**; H8's search for a spot that fits is a repair rather than a heuristic and is the part
+to make a default once a sample with big embarked squads in it says so. (The two A/A controls of today read
+51.1% and 53.1%. Each includes 50; both above it is worth a third run before it is called noise.)
+
+The shape, Chop (A) against Custodes (B), 20 games, beside the real game:
+
+| | off: A, B | on: A, B | real: WE, Custodes |
+|---|---|---|---|
+| embarked after own turn 1 | 0.9, 0 | 0.1, 0 | 1, 0 |
+| arrivals by Rapid Ingress | 0, 0 | 1.0, 1.0 | 1, 1 |
+| first charge, battle round | 1.7, 1.4 | 1.3, 1.2 | 2, 1 |
+| games with a charge in round 1 | 50%, 70% | 75%, 80% | no, yes |
+| inside a likely charge after own turn 1 | 55%, 73% | 46%, 70% | |
+| final VP | 67, 42 | 57, 47 | 57, 58 |
+| mean winning margin | 32 | 27 | 1 |
+
+Two readings. The score now builds the way the real one did. And the opening got **less** like a
+real game, not more: with squads able to leave their transports and units staged to strike, three
+games in four have a charge in round 1, where the real melee army made none. Staging cannot fix
+that, because it starts from where the armies were set up, and both AIs set up at the front of
+their zones (median 15" apart, the morning's entry). **Deployment is the next thing**, and after it
+the secondary cards, which the real players scored 25 and 30 from.
+
+### 5. The sight rule is now a setting of the game
+
+`new Game({ sight: 'models' })`. A game that names a rule carries it through `serialise` and onto
+its recording (`config.sight`), and `tools/build_demos.js` replays under it; `tests/recrun.js`
+holds that a tape replayed under the other rule does not reproduce. A game that names none follows
+`Game.SIGHT`, so `--sight models` on the tools works as it did. `tools/duel.js` takes `--sight` too.
+Battle Setup has a "Sight between models" box and the battle screen an "AI stages" box
+(`AI.CFG.pvp`), both off until ticked. The default is still the centre ray: that decision is
+about this ledger and is not made here.
+
+### What this says to do next
+
+1. **Deployment.** Hammer units back and out of sight, screens forward, measured on
+   `tools/playstyle.js` (charges in round 1) and on the duel.
+2. **The army rules, as written**, from the faction packs in `data/pdf/`.
+3. **Secondary cards as a plan**, not a by-product.
+4. Then the learned policy. `js/env.js` is the environment, `tools/playstyle.js` is the check that
+   what it learns is the game and not an exploit of the simulator, and every item above is
+   something it would otherwise learn to exploit.
+
+## Addendum, 2027-01-01 (night) — set-up, the cards in hand and the re-roll; and the set-up that looked right and lost
+
+The evening entry ended with a list: deployment first, the cards as a plan third. This entry does
+both and adds the Command Re-roll H5 left out. Two of the three hold up. The first version of the
+third, deployment, is the most instructive result of the day, because it was the one that looked
+most like a player and it lost.
+
+### 1. Three changes outside the AI, none of which moves a seeded game
+
+- **The roll for first turn now comes before scout moves** (`Game.beginBattle`). It came after.
+  24.32 places a scout move in the step for pre-battle abilities and says nothing about the roll,
+  and the mission sequence is not among the 129 sections in `data/rules_core.json`, so the order is
+  taken from play: in the reference game both players scouted already knowing who had the first
+  turn, and that is most of what a scout move is decided on. **This is sourced from a recording,
+  not from text, and wants checking against the mission sequence when it is transcribed.** A scout
+  move rolls nothing, so the dice are drawn at the same point in the stream either way.
+- **`g.scoutChooser(u)`**: a driver may say where a unit scouts to. `false` is "stay", a point is
+  tried, and no chooser, no answer, or a point the rules refuse all fall through to what the engine
+  has always done (every scout straight at the nearest objective).
+- **`SECONDARY.compile` remembers** each clause it has matched. Asking what a card would pay from
+  every square a unit might stand on re-matched each clause against about forty patterns each
+  time.
+
+With every switch off, `tools/matchup.js --a chop --b knights_freeblade --games 6 --seed 3` prints
+the same bytes as before the branch.
+
+**Found, and fixed only on the AI's side: the engine does not hold set-up to the zone.**
+`Game.deployUnit` tests the unit's centre. The rule is wholly within, and the old AI sets its
+forward units up on the front edge, so they stand half outside: in the one set-up
+`tests/decrun.js` prints, four units of five. It also costs those units their scout move, because
+`canScout` (24.32) does ask for the whole footprint. A new switch, `zone`, makes the AI set up
+wholly inside. The engine's looser test is left alone here because tightening it moves every
+seeded game in this ledger, and that wants its own entry.
+
+### 2. H11 `deploy`
+
+What a player does at set-up and the policy did not. `deploy` implies `zone`.
+
+- **Order.** Units went down in roster order. Now the cheapest goes first and what the AI values
+  most goes last, with the most of the enemy on the table to read.
+- **Sight.** `exposure(g, u)` is the share of the enemy's deployment zone that can see a place
+  (24 look-outs; nearer ones count for more; 13.09 Hidden is the engine's test). At set-up that
+  zone is all that is known about where most of the enemy's guns will be. A unit pays for it by
+  what it is worth and by `gunShare`: how much of the enemy army's damage is dealt at range, read
+  off the whole roster, which is open before a model is set up. Against an army of axes, standing
+  in the open costs about a seventh of what it costs against a gun line.
+- **What is already on the table**: guns that can see and reach the place, and, for a unit that
+  does not itself fight, charges.
+- **Scout moves**, chosen by the same score once the first turn is known: a charge the scout can
+  make first is paid for, a charge the enemy can make first is charged for.
+
+It was built twice. The first version also charged every unit, fighters included, for every
+enemy charge and gun already on the table at the weight H9 uses in the game, and paid melee
+units for targets in reach. The second, which is what is in the tree, is the old `placeScore`
+with the four things above added to it, so the old forward pressure is kept. Section 5 has what
+happened to each.
+
+### 3. H12 `cards`
+
+The cards in hand were scored when they happened to be true. Now they are asked. Every question
+goes to `SECONDARY.scoreCard`, the function the engine itself scores with, so there is no second
+copy of any card's wording in `js/ai.js` to drift from the first:
+
+- **A square**: what the position cards would pay with this unit standing here, at the end of our
+  turn and (at 0.6) of theirs.
+- **An objective**: what the hand pays with it held, less what it pays without. A card about one
+  named objective raises that objective and no other, and nothing in the AI knows which card
+  that is.
+- **A kill**: what the hand pays with this unit among the turn's kills, less what it pays already.
+  So a tactical card that wants one character is worth nothing on the second, and the fixed
+  version of the same card, which pays for each, is worth the same on every one.
+- **An action**: the AI has always started an action it found itself able to. It never went
+  anywhere to be able to. Now the action system is asked whether this unit could start one from
+  here, and the answer is worth more to a cheap unit than to one with better things to do.
+
+Two cards pay only once several units are in place (a presence in three table quarters; more
+units than the enemy in no man's land), so the first unit to go gets partial credit. That counting
+is the only card logic restated in the AI. The list of position cards (`CARD_POS`) is there only
+to save work, and `tests/decrun.js` checks it against the cards: a card outside it whose score
+moves when a unit is moved fails the suite.
+
+### 4. H13 `reroll`
+
+15.02, the first of the five stratagems H5 left out for want of "a hook at the moment of a roll".
+`takeCharge` makes the roll, so the hook is there. A charge that was worth making
+(`REROLL_WORTH`), reached nothing, and needs no more than an 8 is rolled again for 1 CP.
+
+### 5. What it did
+
+On the corpus, 8 lists, published boards, sight between models. Every row has H8-H10 on for
+**both** seats (`--base ride,stage,ingress`) and the named switches on for one, so each is the new
+thing against this evening's policy and not against the old one.
+
+| one seat also has | games | W-L-D | win rate, decisive | total VP | primary VP |
+|---|---|---|---|---|---|
+| `deploy` (first version) + `cards` + `reroll` | 600 | 243-354-3 | **40.7% [36.8, 44.7]** | **-7.22 [-10.76, -3.67]** | **-5.74 [-8.29, -3.18]** |
+| `cards` + `reroll` | 300 | 165-134-1 | 55.2% [49.5, 60.7] | +3.08 [-2.16, +8.31] | +0.78 [-2.90, +4.45] |
+| `deploy` (second version) | 300 | 130-164-6 | **44.2% [38.7, 49.9]** | **-8.72 [-13.93, -3.51]** | **-6.29 [-10.01, -2.57]** |
+| `deploy`, both seats with `zone` | 300 | 137-162-1 | 45.8% [40.3, 51.5] | -3.78 [-8.76, +1.19] | -3.43 [-6.99, +0.13] |
+| `zone` | 300 | 148-151-1 | 49.5% [43.9, 55.1] | -1.89 [-6.91, +3.13] | -1.96 [-5.55, +1.63] |
+
+No new A/A control was run; the evening's, under the same sight rule, read 53.1% [49.1, 57.1].
+
+**`deploy` loses, and it loses on objectives.** The first version lost outright. One pairing, 20
+games, with the switch on for one army at a time, says how: Chop alone with it on went from 15-4
+to 9-10, its units out of its own zone after its first turn from 59% to 41%, its primary from 50
+VP to 35. It had set a melee army up at the back of its zone. Custodes alone with it on went from
+4 wins to 9, so it is not that the score is wrong for everyone; it is wrong for the army that has
+to cross the table. The second version keeps the old forward pressure and does not charge a
+fighter for standing near a fighter, and still reads 44.2%. Against an opponent that is also set
+up legally it reads 45.8% [40.3, 51.5], which 300 games do not separate from even; but three duels
+lean the same way and the primary differential leans with them. **`deploy` stays off and is not
+part of `pvp`.**
+
+**Being legal costs nothing that 300 games can see.** `zone` alone against an opponent standing
+half outside its zone: 49.5%. It goes into `pvp`, because it is the rule.
+
+**`cards` and `reroll` are not worse and are not shown to be better**: 55.2% [49.5, 60.7] against
+an A/A of 53.1%. They go into `pvp` on what they do to the shape of a game, below, and on being
+things a player does. They were not duelled apart.
+
+So `pvp` is now H8, H9, H10, H12, H13 and `zone`. Chop against Custodes, 20 games, both sides,
+beside the real game (`tools/playstyle.js`):
+
+| | H8-H10 (evening) | `pvp` now | the real game |
+|---|---|---|---|
+| nearest enemy at set-up, median unit | 15.8", 14.6" | 19.3", 16.4" | |
+| games with a charge in round 1 | 70%, 70% | 65%, 60% | no, yes |
+| inside a likely charge after own turn 1 | 42%, 67% | 36%, 55% | |
+| Command Re-rolls, a game | 0, 0 | 0.7, 2.4 | used by both |
+| stratagems, a game | 8.4, 7.3 | 8.3, 8.3 | about 10, 11 |
+| VP from secondary cards | 19, 12 | 20, 16 | 30, 25 |
+| final VP | 69, 39 | 63, 48 | 57, 58 |
+| units left | 4.2, 1.6 | 3.0, 2.5 | 5, 1 |
+
+The score, the cards' share of it and stratagem use move toward the real game, and units left
+moves away from it. None of them gets there: the cards still pay two thirds of what two players
+took from them, most games still open with a charge, and the winner's margin is still 39 VP where
+the real game's was 1.
+
+Chop against each list, 60 games, seed 11, `--strip approx`, both sides, the same seeds as the
+evening's table:
+
+| Chop against | H8-H10, both sides | `pvp` now, both sides |
+|---|---|---|
+| Orks | 20-40, 33% [23, 46] | 22-36-2, 38% [27, 51] |
+| Custodes | 33-26, 56% [43, 68] | 32-28, 53% [41, 65] |
+| Iron Hands | 40-20, 67% [54, 77] | 45-15, 75% [63, 84] |
+| Imperial Knights | 24-35, 41% [29, 53] | 30-30, 50% [38, 62] |
+| World Eaters | 27-33, 45% [33, 58] | 34-24-2, 59% [46, 70] |
+
+Pooled over the four that are not World Eaters: 49.2% [43, 55], now 54.2% [48, 60]. In no pairing
+is the game-for-game difference in who wins separated from zero.
+
+### 6. What the set-up result says about the simulator
+
+This is a reading, not a measurement. Hiding at set-up is what a player does because exposed
+units get shot off the table before they act. In this simulator they mostly do not: the (later)
+entry found about a fifth of the wounds a gun line has in range are dealt, and nothing here yet
+plays an army's own rules. Meanwhile primary is scored by standing on objectives, and a unit that
+starts out of sight starts further from them. So hiding pays its price in
+full and buys little. If that is right, the fault is in what the table punishes, not in the idea,
+and **a policy trained here would learn not to hide either**: which is the case for fixing the
+environment before training on it. The `deploy` duel is now the test for that: when shooting is
+what it is on a table, this row should turn.
+
+The first version failed for a second reason that is the AI's own. It knew a unit could be
+charged and did not know a unit could be screened, so the only answer it had to an enemy's reach
+was distance. A player's answer is a cheap unit in the way.
+
+### Not done
+
+- `cards` and `reroll` were duelled together, not apart; `deploy`'s parts (order, sight, scouts)
+  were not separated.
+- No A/A control on this tree.
+- The reference is still one game.
+- The order of the first-turn roll and scout moves is taken from that game, not from text.
+
+### What this says to do next
+
+1. **Shooting as it is on a table**: the army rules as written, from the faction packs in
+   `data/pdf/`. Then re-run the `deploy` row.
+2. **Set-up wholly within the zone in the engine**, for every driver, with the ledger's seeded
+   numbers re-run on it.
+3. **Screens**: a unit that stands where an enemy's charge would have to go.
+4. Then the learned policy, as before.
+
+
+## Addendum, 2027-01-01 (late night) — the army rules, played
+
+Every entry above ends a table with "no army has its army rule". One was approximated in the army
+file as always on (Blessings of Khorne: Sustained Hits and Lethal Hits, every round); the other
+four were recorded as "left out: needs a decision each turn", and so were six detachment rules.
+A rule that needs a decision each turn is most of what playing an army is. This entry puts them in.
+
+### 1. Where the rules came from, and what wants checking
+
+The faction packs in `data/pdf/` supplement each codex: detachments, datasheets and amendments.
+They do not print the army rules. The compendium carries each faction ability's name with no
+text. So the mechanics were read from the published rules for the edition, online, and coded from
+that reading; no rule text is in the tree.
+
+- **The dice four of the six Blessings cost** are not in any text source that could be fetched
+  (the rules page shows them as pictures). They are taken from reviews of the codex that
+  introduced them, which agree with each other and with the one worked example the rules give,
+  and the faction pack's single amendment (what Unbridled Bloodlust does) is applied. **This is
+  the one set of numbers here that is second-hand. Check it against the codex**: a double of any
+  value, 2+, 3+, then a double 4+ or any triple, a double 5+ or a triple 2+, a double 6 or a
+  triple 3+, in the order the gifts are printed.
+- **Space Marines.** The faction pack in `data/pdf/` (August) still tags datasheets with the old
+  army rule. The December data the archetype lists were built from has Combat Doctrines on every
+  datasheet, and the lists are December lists, so Combat Doctrines is what is played.
+- **The war cry** says "the Command phase" and not "your": it is offered at the start of either
+  player's, and it lasts to the end of the turn after.
+
+### 2. `js/armyrules.js`
+
+The same shape as `js/actions.js`: explicit, one small function per rule, no interpreter.
+
+A game plays army rules only when it is created with `armyRules: true` (`--rules written` on
+`matchup.js`, `playstyle.js` and `duel.js`; the **Army rules** box on Battle Setup). Then
+`g.rules` holds the state, it is saved and loaded with the game and named on the tape, and the
+engine calls in at the moments the rules name: before the roll-off, at the start of each battle
+round, at the start of each Command phase and Fight phase, when a unit is selected to shoot or
+fight, at each advance and charge roll, at each save, at each kill, at the end of each turn and
+round. Without it `g.rules` is null, every one of those calls is behind `if (this.rules)`, no
+extra die is rolled, and `tools/matchup.js --a chop --b knights_freeblade --games 6 --seed 3`
+prints the same bytes as before the branch.
+
+Who has a rule is read off the datasheets, which is how the rules say it: a unit has the army
+rule if it lists that faction ability.
+
+The dice effects (a granted weapon ability, a re-roll, a modifier) go through the effect system
+that was already there. `ARMY_RULES.fx(def)` gives each datasheet its rule's effects, and each
+waits on a `state` that only a game with army rules can have. Two consequences. The AI's damage
+estimate sees a gift or a stance the moment it is switched on, with no second copy of what it
+does. And the army file's "always on" stand-ins for Blessings of Khorne and Vessels of Wrath are
+switched off in a game that plays the real rules, so the same army file serves both.
+
+| Army | Played | Not played |
+|---|---|---|
+| World Eaters | the roll of eight dice each battle round and the up to two gifts they buy; an extra die for each kill by a unit with an icon; the dice a model on the table lets you roll again; all six gifts, including models slain in melee fighting on a 4+; the Vessels of Wrath choice each time a champion fights | Angron returning on a triple 6 |
+| Orks | advance re-rolls; riled up (5+ invulnerable save, every gun an Assault weapon, a charge after an advance); the war cry; the two leaders in the list who rile units; Blitz Brigade; the Flyboyz hit bonus | riling by a leader arriving from reserves; aircraft outside the reserves limit |
+| Adeptus Custodes | units readied each Command phase; Calistus (its Move in Solar Watch), Salvus, Dacatarai, Kaptaris, Rendax; the ward against mortal wounds; Solar Watch's charge after a fall back | Conservai; moving through models; Lions of the Emperor |
+| Imperial Knights | the oath: three deeds, three qualities, honour and its command points; Freeblade Company | Super-heavy Walker; Bondsman abilities |
+| Space Marines | the three doctrines, once each; Medusa's Wrath; Phobos units shooting without losing Hidden | a doctrine for one vehicle from an enhancement; the Phobos D6" move |
+
+`node tools/fx_report.js` prints the same, rule by rule, with a new status, `played`.
+
+Readings taken where the engine cannot do what the table does: which model of a unit died is not
+tracked, so each model that fights on under Total Carnage swings the unit's own best melee weapon;
+a re-roll that may be spent on a hit or a wound or a damage roll is kept for a wound unless the
+weapon has two attacks or fewer or does 3 or more damage; a wagon re-rolls a charge only when the
+roll reached nothing, and 15.02 then refuses to roll it a third time.
+
+### 3. Who chooses
+
+Each choice is put to a chooser as a question. `js/ai.js` installs itself as the chooser, and it
+answers the way the rest of that file works: by asking the engine what the dice would do with the
+choice made and without it.
+
+- **Blessings.** Every pair the dice can pay for is tried: the gifts are switched on, the
+  expected melee of each unit likely to fight this round is re-read, and the pair worth most is
+  taken. So it takes Warp Blades against a tank and not the gift that only works on infantry,
+  without a line that says so. Dice are rolled again only when the roll does not already buy the
+  best pair there is, and then the loose ones, lowest first.
+- **The war cry** is spent in the turn it turns the most advances into charges; by the third
+  round on less, by the fourth on anything. The player going second may shout in the first
+  player's Command phase, which puts the save in their turn and the charge in its own.
+- **Stances.** At the start of the Fight phase each is priced: damage gained, or damage not
+  taken. Rendax is kept for the moment the unit is selected to fight. Calistus is taken in the
+  Movement phase when its 2" turns a hope of a charge into a likelihood.
+- **The oath.** Martial valour; the deed is a character a Knight's guns can remove, else the
+  table.
+- **Doctrines.** Tactical when gun units are stuck in melee, Assault when it buys charges,
+  Devastator when two or more gun units are an advance short of a target.
+
+The AI's movement now weighs an advance as the longer move it is when a rule makes it free, and
+falls a gun unit back when a rule lets it shoot afterwards.
+
+One thing had to change for any of this to work. `weaponDamage`, the AI's estimate, read
+Strength, AP and granted abilities and **nothing else**: not a modifier to the hit or wound roll,
+not a re-roll. Two of the Custodes stances are nothing but those, so the AI priced them at zero
+and never took them. It reads them now **in a game that plays army rules only**. Reading them
+everywhere is right and moves every seeded game, so it is a change for its own entry.
+
+**Found, not fixed:** `applyDamage` does not apply Feel No Pain to mortal wounds at all. In a game
+with army rules the better of the unit's Feel No Pain and the Custodes ward is applied to them;
+without, the old behaviour stands.
+
+**A human player does not choose yet.** In the browser the AI makes these choices for both seats
+and the log says what it chose.
+
+### 4. What it did
+
+Chop against each list, 60 games, seed 11, sight between models, `--strip approx`, `pvp` on for
+both sides, the same seeds with and without `--rules written`:
+
+| Chop against | no army rules | army rules played | opponent's VP margin, paired |
+|---|---|---|---|
+| Custodes | 32-28, 53% [41, 65] | 48-12, **80% [68, 88]** | **-23.0 [-34.8, -11.1]** |
+| Imperial Knights | 30-30, 50% [38, 62] | 38-22, 63% [51, 74] | **-10.9 [-21.3, -0.5]** |
+| Orks | 22-36-2, 38% [27, 51] | 32-27-1, 54% [42, 66] | -6.2 [-14.7, +2.4] |
+| Iron Hands | 45-15, 75% [63, 84] | 40-19-1, 68% [55, 78] | +6.3 [-3.2, +15.8] |
+| World Eaters | 34-24-2, 59% [46, 70] | 28-30-2, 48% [36, 61] | +7.4 [-3.2, +17.9] |
+
+Pooled over the four that are not World Eaters: 54.2% [48, 60] without, **66.4% [60, 72]** with.
+
+**The World Eaters rule is worth more here than any of the others.** Under `--strip approx` Chop
+had no Blessings at all; now it buys two gifts a round, and against a Custodes list of few
+expensive infantry the gifts are exactly what that list fears. Custodes get stances worth a
+re-roll of 1s or a -1 to be hit on one unit at a time. That is the direction the rules point, and
+whether it is the size is not known: the same pairing in the one real game on record ended 58 to
+57 for Custodes, and here the scorecard moved AWAY from it.
+
+Chop against Custodes, 20 games, beside the real game:
+
+| | no army rules | army rules | the real game |
+|---|---|---|---|
+| won | 12, 8 | 16, 4 | 0, 1 |
+| final VP | 63, 48 | 74, 35 | 57, 58 |
+| VP from secondary cards | 20, 16 | 24, 12 | 30, 25 |
+| games with a charge in round 1 | 65%, 60% | 65%, 50% | no, yes |
+| stratagems, a game | 8.3, 8.3 | 8.0, 7.5 | about 10, 11 |
+| units left | 3.0, 2.5 | 4.0, 2.0 | 5, 1 |
+| mean winning margin | 39 VP | 55 VP | 1 VP |
+
+Two readings, neither settled. The rule may simply be this strong in this pairing and the real
+game one result of many. Or the AI plays the Custodes army worse than it plays the World Eaters
+army: the Custodes list's answer to a melee army is to shoot it, fall back and charge again, and
+lift its Terminators off the table, and the last of those is not played and the first two the AI
+does badly.
+
+**Hiding at set-up, asked again.** The night entry said to re-run `deploy` once shooting was what
+it is on a table. On the corpus that cannot be done yet: of the eight lists `tools/duel.js` draws,
+one has an army rule this file plays. So it was asked of Chop against the two gun lists, army rules
+on, `pvp` both sides, `deploy` on for Chop alone, 60 games:
+
+| Chop against | `deploy` off | `deploy` on, Chop only | Chop's best third in the open at set-up |
+|---|---|---|---|
+| Iron Hands | 43-14, 75% [63, 85] | 37-23, 62% [49, 73] | 75% to 28% |
+| Imperial Knights | 34-26, 57% [44, 68] | 33-24, 58% [45, 70] | 48% to 10% |
+
+It hides what it is told to hide and it does not win more for it. `deploy` stays off. The army
+rules added re-rolls to two gun lists; they did not make standing in the open cost what it costs.
+
+### Not done
+
+- The corpus: the rule is read off faction abilities, and of the eight duel lists one names an
+  ability this file knows. Five armies have rules here; there are more than twenty.
+- No duel on this tree, for that reason, and no new A/A control.
+- The Blessings' dice costs against the codex (section 1).
+- A picker for a human player.
+- Everything in the "Not played" column.
+
+### What this says to do next
+
+1. **Play the Custodes list properly** before believing 80%: fall back and charge with Solar
+   Watch, Terminators back into reserves, and the AI shooting a melee army on the way in.
+2. **The AI's estimate reading hit modifiers and re-rolls everywhere**, with the ledger's seeded
+   numbers re-run on it. It is wrong without them in every game, not only these.
+3. **Feel No Pain against mortal wounds**, the same way.
+4. The other armies' rules, starting with the ones the corpus draws.
+5. Then set-up in the engine, screens, and the learned policy, as before.
+
+## Addendum, 2027-01-02 — the December update
+
+The owner pointed out that Space Marines had a big update and that there was a December dataslate.
+Both were true and the simulator was behind both, in ways the last addendum did not say. This one
+says which, brings it up to date, and measures it.
+
+### 1. What the simulator was built on
+
+| Thing | Built on | Current |
+| --- | --- | --- |
+| Datasheets for the six lists | a community export stamped 4 December 2026 | the 9 December update, five days later |
+| Army and detachment rules in `js/armyrules.js` | the rules pages as read on 1 January 2027 | the same: already December |
+| Faction packs in the owner's `data/pdf/` | July and August 2026 | packs dated 9 December 2026 |
+| Core rules | the rulebook as launched | rules site v1.7, 9 December 2026 |
+| Points of the five opponent lists | whatever each list cost when it was played | Munitorum Field Manual, 9 December 2026 |
+| The 20 layout cards | the owner's own transcriptions, summer 2026 | Event Companion v1.4, 9 December 2026, which redrew 26 of the 45 cards |
+
+The Space Marines update is their October codex: Combat Doctrines in place of the old army rule,
+which is what the last addendum played, so that part was right. The December update is the rest.
+Its source here is the publisher's own update log, read on its rules site for each of the five
+armies and for the core rules. Points are second-hand: two trackers that agree for Orks, Custodes
+and Knights, the owner's own list export for World Eaters, and one tracker alone for Space
+Marines, which is the army whose points moved most.
+
+**Missed last time, and not the update's fault:** three of the codex armies (Orks, Custodes, Space
+Marines) already paid a Command point each battle round for a living Warlord under their own
+names for it. The last addendum played none of them.
+
+### 2. What December changed, and what was done about each
+
+| Change | In the engine |
+| --- | --- |
+| A Warlord with Strategic Commander earns 1 CP at the start of each battle round, and not while destroyed. Added to Angron and the Lord on Juggernaut, and to most big Knights | **played**, with army rules on, under all four names the ability has. The list has to name its Warlord. Paid in reserves |
+| 13.09: a model can be hidden in an area with light terrain, not only dense | **played**, behind the new setting |
+| 24.18: a weapon that ignores cover does nothing to a unit with Stealth | **played**, behind the new setting |
+| Knight Errant and Knight Paladin: more attacks on the chainsword and the gauntlet, both profiles | **data**: 4 and 12 become 5 and 15; 4 and 8 become 5 and 10 |
+| Points | **data**, and see 3 |
+| 17.01: monsters and vehicles pass through friendly monsters and vehicles | already so: friendly units never blocked a path here, which was generous before and is right now |
+| 17.03: blast weapons cannot pick an engaged monster or vehicle | already so, from an earlier ruling |
+| 18.05: an emergency disembark sets up within 3" of the wreck if it can | already so in effect: the engine takes the nearest open spot |
+| 24.35: a super-heavy walker passes through enemy monsters and vehicles, not Titanic ones; the Mobile choice costs D3 mortal wounds on a 1 | passing through: already so, and too generous by the Titanic exception. The Mobile choice: not played |
+| Code Chivalric pays 1 CP, or 2 if rolled for | already so: the last addendum read the December wording |
+| 12.08 consolidation, 09.07 desperate escape, unit splitting, solid terrain, drawing a line | not played, or no such decision in the engine |
+| Tactical Leader in place of older discounts | no unit in the six lists has it |
+| Determined Acquisition scoring | the card is the owner's transcription and is not in the tracked tree; it needs the two new conditions written into it on the laptop. No matchup here uses it |
+| 26 of 45 layout cards redrawn | **not done.** See "Not done" |
+
+The setting is `slate`: `null`, the default, is the rulebook as launched, and every number in this
+ledger before today was played at it; `'dec2026'` is the update. It is a tick box on Battle Setup
+and `--slate dec2026` on the tools, it is saved with a battle and written on a recording. With it
+off and the old army data, output is byte-identical to before (checked twice on the usual six
+games, and the first four games of last night's Knights run come back to the point).
+
+### 3. The lists are no longer legal, so they were cut
+
+Chop was built on December points and is 2,000 exactly. The other five were not.
+
+| List | At December points | Cut to fit | Now |
+| --- | --- | --- | --- |
+| Iron Hands gunline | 2,235 | one Storm Speeder Thunderstrike and one Impulsor | 1,990 |
+| Top World Eaters list | 2,060 | the Jakhals | 1,995 |
+| Custodes, bikes and dreadnoughts | 2,055 | the Witchseeker Squad | 1,995 |
+| Orks, rigs and planes | 2,025 | the enhancement on the third Kill Rig | 1,995 |
+| Imperial Knights, Freeblade | 2,000 | nothing | 2,000 |
+
+**These cuts are mine, not a player's.** Each is the smallest cut that fits and keeps the list's
+detachments. A real player would rebuild, and after a 235-point rise the Iron Hands player would
+rebuild a lot. The honest fix is lists taken from events played after 9 December. The army data
+before this change is kept beside the new file as `armies.2026-12-04.json` and reproduces every
+earlier number with `--file`.
+
+### 4. What it did
+
+Chop against each list, 60 games, seed 11, model sight, both seats `pvp`, army rules on. "Before"
+is last night's table. "December" is the new data with the setting on.
+
+| Chop against | Before | December | Opponent's VP margin, paired on the same seeds |
+| --- | --- | --- | --- |
+| Iron Hands | 40-19-1, 68% | 50-9-1, **85%** [73, 92] | −23.0 [−32.5, −13.4] |
+| Custodes | 48-12, 80% | 48-11-1, **81%** [70, 89] | −2.9 [−15.9, +10.1] |
+| Imperial Knights | 38-22, 63% | 34-25-1, **58%** [45, 69] | +4.9 [−3.6, +13.3] |
+| Orks | 32-27-1, 54% | 28-32, **47%** [35, 59] | +2.3 [−3.8, +8.5] |
+| World Eaters | 28-30-2, 48% | 38-22, **63%** [51, 74] | −9.6 [−19.2, +0.0] |
+| The four that are not World Eaters | 66% [60, 72] | **68%** [61, 73] | |
+
+- **One change is resolved: Iron Hands.** The list that won the world championship is 23 VP a
+  game worse without a Thunderstrike and an Impulsor. The top World Eaters list without its
+  Jakhals sits on the edge of its interval. Nothing else clears one, and the pooled number moved
+  two points.
+- **The two core rules behind the setting do nothing here.** The same runs with the setting off
+  end 50-9-1, 48-11-1, 34-25-1, 28-32 and 38-22: the same results to the game, and a fraction of
+  a VP apart in two of them. Hiding in light terrain could matter and does not on these 20 cards
+  with this AI, which is a statement about the cards and the AI as much as about the rule.
+- **The Command point is now in every game for both sides**, so it moves little: all six Warlords
+  have the ability. It would show against a list that loses its Warlord early.
+- The Custodes number is still not to be believed, for last night's reasons. Nothing here touched
+  them.
+- **A run thrown away.** The first run of this table was made on an army file that had been
+  regenerated without its transport capacities, so every squad walked. It read 80, 78, 57, 47 and
+  58 and is not in this ledger. The tell was one line missing from the rules checklist. The
+  generator now adds the capacities itself.
+
+### Not done
+
+- **The December layout cards.** 26 of the 45 were redrawn and the 20 the simulator plays on are
+  older than that. The matchups also run every list across all 20 cards, whatever the two
+  armies' dispositions are, when an event puts a pairing on its own three. This is now the
+  largest known gap between the table here and the table at an event.
+- Opponent lists from events after 9 December, in place of the cuts in 3.
+- The datasheet export is still the 4 December one with December's changes for these six lists
+  laid over it by hand. Any other army's December changes are not in it.
+- The other five core-rule changes marked not played in 2.
+- Checking the Warlord of the Knights list: the Lancer is assumed.
+
+### What this says to do next
+
+1. **The December cards, and each pairing on its own three.** The geometry exists outside the
+   tracked tree; it needs turning into the engine's layout form and checking against the cards.
+2. **Post-December lists** for the five opponents.
+3. Then last night's list: the Custodes list played properly, the AI's estimate reading
+   modifiers everywhere, Feel No Pain against mortal wounds.
+
+## Addendum, 2027-01-02 (early hours) — the December cards, and figures on the table
+
+Two things, both from the "Not done" list above and from the owner asking for models on the 3D
+table. Neither changes a rule.
+
+### 1. The December layout cards
+
+`tools/ec_layouts.py` builds `data/missions/layouts.json` from a polygon transcription of the
+Event Companion's cards. The transcription used is an open project's rebuild of all 45 cards of
+the 9 December Companion (MIT licensed; the file is outside the tracked tree, like this
+project's own cards). The engine, the tools and Battle Setup read the built file as before.
+
+What the tool decides, each printed when it runs:
+
+- A wall is handed to the engine as rectangles, because its sight and movement tests read a
+  feature as a centre, a size and an angle. 1,260 features became 2,344 rectangles; 902 were an
+  L or a U cut into the rectangles it is made of; none had to be enclosed whole.
+- A centre objective on the seam of two pieces is **one objective** (14.01: the objective is a
+  point, and the terrain under it is the objective), so its two pieces are joined into one
+  area. 14 joins are exact. 7 are two pieces offset like bricks, joined by a hull a little
+  larger than the two; they are on four cards, none of them a Purge the Foe card.
+- Heights are not carried: the source says tall or medium, not inches.
+
+**Checked against this project's own cards.** Of the 20 hand-measured cards, 9 are unchanged in
+December, and on those the two transcriptions put the terrain within 0.13" to 0.73" of each
+other, which is two people measuring the same card. The other 11 were redrawn: terrain moved by
+1.3" to 4.6" and 7 of them changed deployment map. On all 45 cards each home objective is inside
+its own deployment zone. A game was played on every card twice (90 games): no errors.
+
+**What the old cards had wrong, by today's reading.** They drew six objectives on every card.
+The December set draws five on five pairings, and where a hand-measured card marked two centre
+plates that are one seam objective it counted that objective twice. Three tests asserted "six"
+and now assert what 14.01 says.
+
+`--boards pairing` on `tools/matchup.js` and `tools/playstyle.js` plays a matchup on the three
+cards its two Force Dispositions are dealt. Until now every matchup ran across every card.
+
+Chop against each list on its own three December cards, 60 games, otherwise as the table above:
+
+| Chop against | All 20 old cards | Its own three December cards | By card (1, 2, 3) |
+| --- | --- | --- | --- |
+| Iron Hands | 85% | 51-9, **85%** [74, 92] | 18-2, 15-5, 18-2 |
+| Custodes | 81% | 55-4-1, **93%** [84, 97] | 18-2, 19-0-1, 18-2 |
+| Imperial Knights | 58% | 26-33-1, **44%** [32, 57] | 8-12, 9-10-1, 9-11 |
+| Orks | 47% | 35-24-1, **59%** [47, 71] | 13-7, 12-7-1, 10-10 |
+| World Eaters | 63% | 37-23, **62%** [49, 73] | 13-7, 11-9, 13-7 |
+| The four that are not World Eaters | 68% [61, 73] | **70%** [64, 76] | |
+
+These are different boards, so nothing here is paired with the column beside it. Knights and
+Orks trade places and the pooled number does not move. No one card decides a matchup.
+
+With the old cards put back and the old army data, output is byte-identical to before.
+
+### 2. Figures on the 3D table
+
+`js/models3d.js` replaces the capsule-and-ball figures. A figure is built from the datasheet
+alone: keywords give the kind (on foot, rider, bike, hover bike, beast, monster, beast of
+burden, tank, skimmer, aircraft, walker, crawler, war engine), base size gives the scale,
+Toughness and Save the build, and the names of the weapons what is held: nine gun shapes and
+seven hand weapons. A squad is drawn with the weapon most of it carries, and the right number of
+models with its special weapon. Each figure is baked once in four poses and a unit is still one
+mesh. `models.html` is a gallery of them.
+
+**They are original and generic on purpose.** The owner asked for recognisable, specific models
+from open sources. What is open and is also a recognisable copy of a manufacturer's miniature
+is a fan's rip or re-sculpt of that miniature, and this repository does not take those. So the
+figures say what a unit is and what it is armed with, and stop there.
+
+A whole AI game on the 3D table takes the same 50 seconds it did, with no page errors.
+
+### Not done
+
+- Seven seam objectives joined by a hull instead of an exact outline.
+- Terrain heights from the cards.
+- The Determined Acquisition card's new wording, and any mission text that names "the six
+  objectives".
+- Opponent lists from after 9 December. Still the cuts above.
+- Figures: no per-model wargear beyond one special weapon, no faction-specific shapes, and a
+  datasheet whose weapon names say nothing gets a plain rifle or blade.
+
+## Addendum, 2027-01-02 (before dawn) — a detachment's own stratagems, for one army
+
+The engine has played the core stratagems since the summer and no detachment's own. This plays
+the first: World Eaters, in the two detachments Chop runs. **It is one army only, and that makes
+every number below flatter Chop.** Read it as "what Chop's own rules are worth to it", not as a
+better estimate of how Chop does.
+
+### 1. What is played now (with army rules on)
+
+| Rule | When it is asked | What it does |
+| --- | --- | --- |
+| Hack and Slash, 1 CP | a unit that charged is selected to fight | +1 AP in melee this phase |
+| Aspire to Infamy, 1 CP | a champion's unit is selected to fight | +1 Attack and +2 Strength on the champion |
+| Frenzied Resilience, 2 CP | the unit is picked as a target in the Fight phase | -1 Damage this phase |
+| Skulls for the Skull Throne!, 1 CP | it destroys a Character or Monster in the Fight phase | a Blessings roll for one more Blessing this round |
+| Blood Offering, 1 CP | a unit dies on an objective its side holds | the objective stays held |
+| Archslaughterer | once per battle, Command phase | every Blessing for that unit until its next turn |
+| Battle-lust | every charge | a charge that reached nothing is rolled again; +1 more while Unbridled Bloodlust is active |
+| Possessed Lord | once per battle, start of a Fight phase | +3 Attacks and Devastating Wounds on the lord's weapons |
+| Objective Ravaged | every Command phase | an objective the unit stands on and its side holds is secured |
+
+**They are a second level of the army-rules setting**: `armyRules: 'full'`, `--rules full` on
+the tools, and what the "Army rules" tick box on Battle Setup now turns on. `--rules written` is
+exactly what it was, so every earlier number in this ledger still reproduces: the first four
+games of the first army-rules run come back to the point on the old data and old cards.
+
+Favoured of Khorne and The Blood God's Favour were already played (they are read off the
+datasheet as re-rolls of the Blessings dice) and the checklist now says so. Each stratagem is
+once a phase, costs what it costs, belongs to its detachment, and is asked of the chooser at
+the moment its rule names. The AI's answers are short stated rules in `js/ai.js`: what the thing
+has to be aimed at to be worth its points, and one Command point kept back for a re-roll until
+the fourth battle round.
+
+Chop's checklist goes from 3 rules played and 15 waiting on a decision to **16 played and 7
+waiting**. Still waiting: Apoplectic Frenzy, Berzerker's Wrath, Scorn the Witch, Punish the
+Craven, Unleash Wrath, Crush All Who Stand Before Us, and Angron's choice of aura (he is played
+as always choosing the re-rolls, which is a legal choice and probably the usual one).
+
+### 2. A fault found on the way: a saved battle forgot what turn it was
+
+`turnNo` was never saved. Hidden (13.09) and every army rule that lasts "until the end of the
+next turn" are stamped with it, so a battle saved and loaded mid-game came back with those
+stamps meaningless: a riled-up Ork unit could stay riled for most of the game. It is saved now,
+and `tests/detstratrun.js` checks it. Batch runs never save and load, so no number moved.
+
+### 3. What it did
+
+Chop against each list on its own three December cards, 60 games, same seeds as the table above.
+"Before" is `--rules written`; the new column is `--rules full`.
+
+| Chop against | Before | With its own stratagems and enhancements | Opponent's VP margin, paired |
+| --- | --- | --- | --- |
+| Iron Hands | 85% | 55-5, **92%** [82, 96] | −4.7 [−10.7, +1.3] |
+| Custodes | 93% | 58-2, **97%** [89, 99] | −10.4 [−17.6, −3.3] |
+| Imperial Knights | 44% | 36-23-1, **61%** [48, 72] | −4.9 [−11.4, +1.6] |
+| Orks | 59% | 34-25-1, **58%** [45, 69] | −1.1 [−6.6, +4.5] |
+| World Eaters (both sides have them) | 62% | 37-23, **62%** [49, 73] | +2.0 [−3.6, +7.6] |
+| The four that are not World Eaters | 70% [64, 76] | **77%** [71, 82] | −5.3 [−8.4, −2.2] |
+
+- **They are worth about 5 VP a game to Chop**, pooled over the four other armies: −5.3 for the
+  opponent [−8.4, −2.2] on 240 paired games. One matchup resolves alone (Custodes).
+- **The mirror does not move**, which is what should happen when both sides gain the same thing.
+- **The 77% is the least fair number in this ledger.** Chop now plays 16 of its rules and its
+  four opponents play 3 or 4 of theirs. Each of them has a detachment's worth of stratagems that
+  nobody is using against it.
+- In six logged games against Orks: Archslaughterer once a game, Possessed Lord 9 times in 12
+  chances, Hack and Slash twice, Blood Offering twice, Frenzied Resilience once, Aspire to Infamy
+  and Skulls never. The core stratagems get to the Command points first.
+
+### Not done
+
+- **The other armies' stratagems.** Until they are in, a comparison between army rules played
+  and not played is only fair inside the mirror.
+- The seven Chop rules still waiting, five of which need a move made in the other player's turn.
+- A picker, so that a person chooses these instead of the AI.
+- Whether the AI's stated rules for spending Command points are any good. They are a first guess
+  and were not tuned against anything.
+
+
+## Addendum, 2027-01-02 (small hours) — the other four armies' stratagems, and Deadly Demise
+
+**What changed.** The last entry gave one army its detachment's stratagems and said plainly that
+this flattered it. This one gives the other four lists theirs, as far as the engine has a moment to
+ask for them, and adds a core rule that was never played.
+
+- **Deadly Demise (24.08)** is rolled for: a destroyed model with the ability, once its passengers
+  are out, rolls a D6 and on a 6 every unit within 6", friend or foe, suffers the mortal wounds it
+  names. Twenty-one datasheets in the six lists have it. A leader's model keeps its own datasheet,
+  so a bodyguard model falling rolls nothing for its leader's ability. It is resolved where the
+  model falls, which is before any attacks its killer has left; with one target those attacks have
+  nothing left to hit.
+- **One stratagem on a unit in a phase (15.01)** now covers a detachment's stratagems as well as
+  the core ones. Before this a World Eaters unit could take Hack and Slash and Aspire to Infamy in
+  the same Fight phase. It cannot.
+- **Nineteen stratagems** for the four other lists. Knights (Freeblade Company): Strength from
+  Exile, Survivor of Strife, Full Tilt, Noble Sacrifice. Space Marines (Medusa's Wrath, Phobos
+  Shadow Force): Methodical Brutality, Spirits of Iron, Vengeful Animus, Power of the Machine
+  Spirit, Strike from the Shadows, Mortis Snares. Custodes (Lions of the Emperor, Might of the
+  Moritoi, Solar Watch): Vigil Unending, Fury of the Emperor, Honoured Interred, At Spear's Length,
+  Gravimetric Grenade. Orks (Blitz Brigade, Da Big Hunt, Flyboyz): Long, Uncontrolled Bursts,
+  Flyin' Headbutt, Impending Krunch, Where D'ya Fink You're Going?
+- The engine gained the moments they wait for: a model destroyed, a unit that has shot, a fall
+  back, a move ended, a charge ended, the end of a phase. `tools/matchup.js` now prints what each
+  side spent its Command points on, a game, and how often Deadly Demise was rolled and went off.
+- `tests/oppstratrun.js`, 70 assertions. 50 fast suites pass. Byte-identical with settings off, and
+  `--rules written` still reproduces the first army-rules run to the point.
+
+All of it is the second level of the setting (`--rules full`). That level means "everything the
+module plays at this commit", so its numbers are comparable only within one commit or through a
+paired run like the one below.
+
+**One approximation, stated.** The Gravimetric Grenade is thrown at the start of the other
+player's Charge phase. Here it is thrown as the first charge of that phase is rolled: the thrower
+chooses among every enemy unit in reach before any dice are seen, but does know that somebody is
+about to charge.
+
+**Not played, by list.** Orks: Keep It Runnin', Readied Brawlers, Goaded into Action, Instinctive
+Hunters, Whirligig Evasion. Custodes: Unleash the Lions, Unstoppable Momentum, Unceasing Onslaught,
+Inexorable. Knights: Point-blank Barrage, Flanking Manoeuvres. Space Marines: Ancient Fury (the
+list has no Dreadnought), Unbowed Conviction, Tactical Withdrawal. Nine of these fourteen are a
+move or a redeployment in the other player's turn, which the engine has no way to ask for yet.
+
+### The measurement
+
+Chop against each list on its own three December cards, 60 games, same seeds as the two tables
+before. Model sight, the PvP heuristics for both sides, the December slate.
+
+| Chop against | No stratagems (`written`) | World Eaters' only | Everybody's, and Deadly Demise |
+|---|---|---|---|
+| Iron Hands gunline | 51-9, 85% | 55-5, 92% | 52-7-1, 88% [77, 94] |
+| Custodes, bikes and dreadnoughts | 55-4-1, 93% | 58-2, 97% | 54-5-1, 92% [82, 96] |
+| Imperial Knights, Freeblade | 26-33-1, 44% | 36-23-1, 61% | 33-27, 55% [42, 67] |
+| Orks, rigs and planes | 35-24-1, 59% | 34-25-1, 58% | 39-19-2, 67% [54, 78] |
+| Top World Eaters list (mirror) | 37-23, 62% | 37-23, 62% | 34-25-1, 58% [45, 69] |
+| **The four that are not the mirror** | **70% [64, 76]** | **77% [71, 82]** | **74% [68, 79]** |
+
+Paired, game for game, over the 240 games that are not the mirror: against the run with only World
+Eaters' stratagems the opponents' margin rose by 3.0 VP a game [-0.6, +6.5]; against the run with
+no stratagems at all it is 2.3 VP lower [-6.0, +1.3]. Neither interval excludes zero. No single
+matchup moved by more than its own interval either.
+
+**Reading.** The honest summary is that a list's own stratagems, as the AI spends them, are worth a
+few VP a game to whoever has them, and that once both sides have them most of it cancels. Chop's
+five points of advantage in the last entry shrank to about two, and two is inside the noise. The
+Knights number is the one to watch: 44%, 61% and 55% across the three columns are three draws from
+a matchup that is close to even, not a trend.
+
+What each side spent, a game (own stratagems only, not the core ones):
+
+| List | What it used, times a game |
+|---|---|
+| Chop | Blood Offering 0.2 to 0.5, Hack and Slash 0.2 to 0.4, Frenzied Resilience up to 0.3, the rest under 0.1 |
+| Iron Hands | Mortis Snares 1.5, Methodical Brutality 1.4, Spirits of Iron 0.8, Vengeful Animus 0.2, Power of the Machine Spirit 0.15 |
+| Custodes | Honoured Interred 3.0, Gravimetric Grenade 0.8, At Spear's Length 0.3, Vigil Unending 0.2 |
+| Knights | Survivor of Strife 1.3, Noble Sacrifice 0.7, Strength from Exile 0.65, Full Tilt 0.2 |
+| Orks | Impending Krunch 1.3, Long, Uncontrolled Bursts 0.5, Where D'ya Fink You're Going? 0.3, Flyin' Headbutt 0.2 |
+
+Deadly Demise was rolled five to eight times a game and went off about 1.2 times, a little over
+one roll in six because two of the stratagems load the die.
+
+### Caveats
+
+- **The AI does not know any of this is coming.** It does not keep its own units out of 6" of a
+  Knight it is about to kill, does not avoid a snared objective, and does not count an opponent's
+  -1 Damage when it picks a target. A player would. Every stratagem here is therefore a little
+  stronger against the AI than against a person, on both sides.
+- **The AI's rules for spending are a first guess**, untuned. Chop spends about one Command point
+  a game on its own stratagems and the Custodes list about four; that gap is the rules I wrote, not
+  a finding about the armies.
+- The Custodes list is still played badly. Its 92% is not a statement about Custodes.
+- The opponent lists are still my cuts to December points, not lists from a December event.
+
+### Open after this
+
+- The fourteen stratagems above, nine of which need a reaction move.
+- Chop's remaining rules (next entry).
+- Teaching the AI to expect a blast, a snare and a grenade.
+
+
+## Addendum, 2027-01-02 (still dark) — the rest of Chop's own rules
+
+**What changed.** Eleven more World Eaters rules are played at the second level of army rules.
+Both World Eaters lists get them.
+
+- Stratagems: Scorn the Witch, Punish the Craven, Apoplectic Frenzy, Berzerker's Wrath. That is
+  all nine of the two detachments' stratagems.
+- Datasheets: The Betrayer and Berzerker Frenzy (the champion who kills his own when there is
+  nobody to fight, and who gets back up once on a 2+ with 3 wounds); Rage Eternal (a destroyed
+  bodyguard model back each Command phase); Unleash Wrath (the war engine shoots a unit set up
+  within 12" at the end of the other player's Movement phase; its charge is not played); and the
+  primarch's aura, where Driven by Ultimate Rage is always the one chosen.
+- Blood Surge was already played by the engine (21.02) and the checklist now says so.
+- The AI weighs an advance as the longer move it is when Apoplectic Frenzy can still be paid for.
+- `tests/detstratrun.js` is 79 assertions. 50 fast suites pass. Byte-identical with settings off;
+  `--rules written` reproduces.
+
+**Still not played for Chop:** Overwhelming Wrath (the aura the AI never picks), Reborn in Blood,
+Crush All Who Stand Before Us, Aggressive Advance, Scuttling Walker, and the two moves made in the
+other player's turn (Meet Any Challenge, Loping Speed). The checklist counts five of these as "no
+dice in it", which is true and is not the same as played.
+
+### The measurement
+
+Same seeds, cards and settings as the last entry; the column before is that entry's last column.
+
+| Chop against | Before | With the rest of its own rules |
+|---|---|---|
+| Iron Hands gunline | 52-7-1, 88% | 56-4, 93% [84, 97] |
+| Custodes, bikes and dreadnoughts | 54-5-1, 92% | 59-1, 98% [91, 100] |
+| Imperial Knights, Freeblade | 33-27, 55% | 33-25-2, 57% [44, 69] |
+| Orks, rigs and planes | 39-19-2, 67% | 38-22, 63% [51, 74] |
+| Top World Eaters list (mirror) | 34-25-1, 58% | 31-29, 52% [39, 64] |
+| **The four that are not the mirror** | **74% [68, 79]** | **78% [72, 82]** |
+
+Paired over the 240 games that are not the mirror, the opponents' margin fell by 6.1 VP a game
+[-9.1, -3.1] from the entry before, and stands 8.4 VP [-12.4, -4.4] below the run with no
+stratagems at all. Both intervals exclude zero. The mirror went the other way, as it should when
+the other side gets the same rules: 58% to 52%.
+
+**Reading.** These are Chop's own printed rules and the list is stronger with them, by about six
+VP a game against these four opponents as the AI plays them. Nearly all of that shows against the
+two lists the AI already beat (Iron Hands, Custodes); the two close matchups, Knights and Orks, did
+not move outside their intervals. The rules that were used most: Punish the Craven 0.2 to 0.8 times
+a game and Scorn the Witch 0.2 to 0.5. Apoplectic Frenzy and Berzerker's Wrath were not used once
+in 300 games, which says the AI's rule for them is too narrow, not that they are bad.
+
+### Caveats
+
+- **The comparison tilts toward Chop again.** World Eaters now have every stratagem and most of
+  their datasheet rules; the other four lists have four to six stratagems each and their datasheet
+  choices are mostly unplayed (the checklist has 7 to 15 rows marked "needs a decision" for each of
+  them, against 2 for Chop). 78% is an upper reading. 70% to 74% is the fair range from the earlier
+  entries, and the truth against a person is lower than any of them.
+- Rage Eternal returns a model every Command phase for as long as the lord lives, and the AI does
+  not go out of its way to kill the lord first. A player would.
+- Berzerker Frenzy sets the champion back up where he fell, pushed straight out of Engagement
+  Range when his whole unit died with him. "As close as possible" is not searched for.
+
+### A person can make these choices now
+
+"No picker, so the AI chooses for both sides" has been an open item since army rules went in.
+Battle Setup has an **Ask me for** list (neither side, player 1, player 2, both). For the side
+chosen, a stratagem or an ability is an OK / Cancel box and a list is a numbered prompt; each says
+what the AI would have done. They are the browser's own blocking boxes because the answer is
+needed before the dice are rolled. Checked in the real page: a whole game with army rules, the
+December slate and model sight, player 1 asked 17 times and the AI answering the rest, ran to the
+end in 49 seconds with no page errors. Which dice of a Blessings roll to re-roll is still the AI's.
+
+### The Knights' duties, and a correction to the checklist
+
+The last entry said the comparison tilted toward Chop because the other lists' datasheet rules were
+mostly unplayed. Two things since.
+
+- **The checklist under-counted the Orks.** Keep Huntin'! and Makari, Hoist Dat Banner! have been
+  played by the AI since army rules first went in (`rilers` and `rile` in `js/armyrules.js`); the
+  checklist did not know their names and listed them as waiting. It knows now.
+- **The Knights' three Bondsman duties are played**: Lancer's (an Armiger may charge after
+  advancing), Errant's (advance re-rolled, every gun an Assault weapon) and Paladin's (Lethal Hits,
+  and Lance in melee). Each is lent in the Command phase to one Armiger within 12" until the next.
+  The army data carries what each duty does. That it is given in the Command phase, to one Armiger
+  within 12", one duty to an Armiger at a time, is the codex's Bondsman rule **as I remember it**,
+  not read from a page here: check it. `tests/oppstratrun.js` is 76 assertions.
+
+Measured, same seeds: Chop against the Knights 38-22, 63% [51, 74], from 33-25-2. Paired, the
+Knights' margin moved by -0.5 VP a game [-7.9, +6.9]: nothing. The Armigers did use the extra
+reach (Full Tilt went from 0.2 to 0.9 uses a game) and it did not turn into points. The Orks run
+was repeated as a check and came back identical, game for game, as it should with no Ork rule
+changed. With this run the four lists that are not the mirror pool to 191 of 240, 80% [74, 84].
+
+Still unplayed on the other lists' datasheets: the Knight Errant's Mysterious Guardian, Trajann's
+Moment Shackle, the Shield-Captain's two once-a-battle abilities, the Prosecutors' Purity of
+Execution, the Runtherds' That'll Learn Ya, and fourteen on the Iron Hands list (Feirros, Caanok
+Var, the Techmarine, the Librarian, the Incursors' mine and auspex, the Eliminators' ammunition,
+the Invictor and the Thunderstrike). The Iron Hands number is the one these would move most.
+
+### A faster unit, a worse result: Aggressive Advance
+
+The Lord on Juggernaut gives the unit he leads a Move of 10". In Chop that is a squad of Khorne
+Berzerkers that otherwise moves 8". It is played now (the part about moving through terrain is
+not), and it was measured three ways because the first result looked wrong.
+
+| Same seeds, four lists that are not the mirror | Chop wins | Opponents' margin, paired |
+|---|---|---|
+| Before (the entry above) | 191 of 240, 80% [74, 84] | |
+| The AI's planner made to read a unit's real Move, rule off | 191 of 240, 80% [74, 84] | -0.03 [-0.30, +0.25] |
+| The rule on as well | 177 of 240, 74% [68, 79] | +5.5 [+1.9, +9.1] |
+
+- The first run with the rule had the planner still reckoning charges from the printed Move of 8"
+  while the mover used 10". That run was worse again (164 of 240) and is not in the table: it
+  measured a disagreement inside the AI, not the rule. `js/ai.js` now reads one number, `moveOf`,
+  in the seventeen places it used the printed Move, at the second level of army rules only.
+- Fixing the planner changed nothing by itself. So the second row is a clean "before".
+- **The rule costs Chop about 5 VP a game as the AI plays it.** By list: Iron Hands 93% to 85%,
+  Knights 63% to 51%, Orks and Custodes unchanged. In the mirror, where it meets another melee
+  army, the same unit being faster helped (52% to 60%).
+
+**Reading.** A rule cannot make a list worse; a pilot can. The likeliest story is that 2" more
+Move takes that squad out ahead of the units it used to arrive with, into guns and Knights, a turn
+before anything is there to follow it up. That is a guess: I did not trace the squad through the
+games, and until somebody does it should be read as "the AI mishandles a fast unit", which is
+the same weakness the ledger already records for the Custodes bikes. The number at this commit is
+74% [68, 79], and 3.1 VP a game [-7.1, +0.9] better for Chop than with no stratagems at all.
+
+At this commit, each matchup on its own three December cards, 60 games: Iron Hands 51-9 (85%),
+Custodes 59-1 (98%), Knights 30-29-1 (51%), Orks 37-22-1 (63%), the World Eaters mirror 35-23-2
+(60%).
+
+### Correction: it was an engine bug, and the guess above was wrong
+
+The entry above said a faster unit made the result worse and guessed that the squad was running
+out ahead of its support. I followed the squad through the games to check (`tools/matchup.js
+--watch NAME` is new: it follows one unit and prints the round it first charged, the round it
+died, where each of its first three moves left it, and how many charge rolls it made). The guess
+was wrong in every particular.
+
+| Chop v Iron Hands, 60 games, the Juggernaut lord's squad | Rule off | Rule on, as committed above | Rule on, fixed |
+|---|---|---|---|
+| Distance to the nearest enemy after its round-1 move | 9.0" | 12.8" | 7.4" |
+| Within 12" of an enemy after that move | 43 games | 20 | 48 |
+| Games in which it charged at all | 51 | 30 | 57 |
+| Games in which it was destroyed | 21 | 14 | 33 |
+
+With 2" more Move the squad ended its move nearly 4" *further* from the enemy and charged in barely
+half the games. The cause: `tryMove` in `js/engine.js` checked a move against the printed Move
+alone. `moveAllowance()` and the AI's candidate destinations both added the rule's bonus. So the
+AI's full-length destinations were refused as too far and it fell back to a shorter one, or stood
+still. **This has been wrong for every Move bonus since army rules went in**: the Knights' Eager
+for the Challenge and the Custodes' Calistus stance, at the first level too. It is fixed, and
+`tests/detstratrun.js` (83 assertions) now makes the engine itself accept the longer move.
+
+What the fix does to the numbers, same seeds, the four lists that are not the mirror:
+
+| | Chop wins | Paired |
+|---|---|---|
+| First level (`--rules written`), before the fix | 167 of 240, 70% [64, 76] | |
+| First level, fixed | 164 of 240, 68% [62, 74] | opponents +0.4 VP [-1.2, +2.0]; 208 of 240 games identical |
+| Second level (`--rules full`), fixed | 196 of 240, 82% [76, 86] | opponents -10.7 VP [-14.6, -6.7] against the row above |
+
+- At the first level almost nothing moved. The Custodes list gained a little from being able to
+  use its own stance (55-4-1 became 52-7-1). **Earlier first-level numbers in this ledger no
+  longer reproduce exactly** wherever a unit had a Move bonus; 32 of these 240 games differ.
+- With the fix, Aggressive Advance is worth what a rule should be worth: against the run with it
+  off the opponents' margin is 1.7 VP lower [-5.3, +1.8], which is nothing measurable.
+- At this commit, each matchup on its own three December cards: Iron Hands 56-4 (93%), Custodes
+  60-0, Knights 34-26 (57%), Orks 46-14 (77%), the World Eaters mirror 34-26 (57%).
+
+**What to take from it.** The two numbers are 68% with each army's army and detachment rules only,
+and 82% with everything built. The gap is mostly Chop's own datasheet rules and stratagems, and it
+is an upper reading for the reason already given: Chop has 28 rules played and 2 waiting, the
+other four lists have 4 to 15 waiting. And a result that says a rule made a list worse should be
+traced before it is explained. This one was explained first, in the ledger and in the crib sheet,
+and the explanation was a story.

@@ -46,9 +46,15 @@ for (const L of pub) {
   const objs = L.areas.filter(a => a.objective);
   const kinds = {};
   objs.forEach(a => kinds[a.objective] = (kinds[a.objective] || 0) + 1);
-  ok(objs.length === 6, 'six typed objectives, as every card states', objs.length);
-  ok(kinds.home === 2 && kinds.centre === 2 && kinds.noman === 2,
-     'two each of home / centre / noman', JSON.stringify(kinds));
+  /* 14.01: an objective is a POINT on the card, and the terrain area under it is the objective.
+     The first cards transcribed here all drew six. Later ones draw five on some pairings, and a
+     centre point on the seam of two pieces is one objective, not two -- so the count is five or
+     six, and what every card has is two homes and at least one centre; the rest are centre or
+     no man's land in whatever split that pairing's cards draw. */
+  ok(objs.length === 5 || objs.length === 6, 'five or six typed objectives', objs.length);
+  ok(kinds.home === 2 && (kinds.centre || 0) >= 1 &&
+     kinds.home + (kinds.centre || 0) + (kinds.noman || 0) === objs.length,
+     'two home, at least one centre, the rest centre or no man\'s land, and nothing else', JSON.stringify(kinds));
 
   // The cards are 180-degree rotationally symmetric about the board centre.
   // In engine coordinates that is (30, 22) -- a good check that the rotation
@@ -113,7 +119,7 @@ const same = JSON.stringify(mapZones) === JSON.stringify(g.zones);
 ok(!same, "the card's zones overrode the chosen deployment map (C9)");
 ok(g.zones.length === 2 && g.zones.every(z => z.length >= 3),
    'both zones are usable polygons');
-ok(g.objectives.length === 6, 'the game exposes six objectives', g.objectives.length);
+ok(g.objectives.length === 5 || g.objectives.length === 6, 'the game exposes five or six objectives', g.objectives.length);
 ok(g.objectives.filter(o => o.kind === 'home').every(o => o.homeOf !== null),
    'both home objectives resolved an owner');
 

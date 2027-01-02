@@ -51,6 +51,9 @@ function missionGlobals() {
     out.MISSION_ACTIONS = require(path.join(ROOT, 'js', 'actions.js'));
   } catch (e) { /* engine.js guards for its absence */ }
   try {
+    out.ARMY_RULES = require(path.join(ROOT, 'js', 'armyrules.js'));
+  } catch (e) { /* ditto: a game then plays no army rules */ }
+  try {
     const PRIMARY = require(path.join(ROOT, 'js', 'primaries.js'));
     const doc = json('data/missions/primaries.json');
     if (doc) PRIMARY.loadSync(doc);
@@ -115,6 +118,20 @@ function boardSet(layouts, mode = 'published') {
   if (mode === 'builtin') return built;
   if (mode === 'all') return layouts.slice();
   return pub.length ? pub : built;
+}
+
+/**
+ * The cards an event deals two Force Dispositions: the unordered pair's own three, in card
+ * order. A run on `boardSet` plays every list on every card, which spreads a matchup over
+ * tables its two armies would never meet on and over deployment maps their pairing never
+ * uses. This is the table the two would actually be sent to.
+ */
+function pairBoards(layouts, a, b) {
+  const k = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const want = [k(a), k(b)].sort().join('|');
+  return layouts.filter(l => l.published && (l.dispositions || []).length === 2 &&
+                             l.dispositions.map(k).sort().join('|') === want)
+                .sort((x, y) => (x.variant || 0) - (y.variant || 0));
 }
 
 /* ------------------------------------------------------------ primaries
@@ -191,5 +208,5 @@ function boardLine(boards) {
          `${boards.length - pub} invented) — see tools/engine_ctx.js`;
 }
 
-module.exports = { engineContext, engine, boardSet, boardLine,
+module.exports = { engineContext, engine, boardSet, pairBoards, boardLine,
                    dispositionOf, primaryPair, dispositionTable, ROOT };

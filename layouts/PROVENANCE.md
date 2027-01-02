@@ -88,3 +88,13 @@ cards had **invented geometry** in the first draft that only a second pass over 
 
 Do them one at a time and keep the old file until its replacement is audited: a half-migrated set,
 where some boards are current and some are not, is worse than either set on its own.
+
+## A second way in: tools/ec_layouts.py
+
+The cards above were measured by hand from the cards published in the summer of 2026. The Event
+Companion has redrawn most of its cards since. `tools/ec_layouts.py --from FILE` builds the same
+`data/missions/layouts.json` from a polygon transcription of a later set (terrain areas, features
+and objectives as polygons, deployment zones by name), so a newer Companion does not have to be
+re-measured by hand. What that tool interprets is written at its top and printed when it runs.
+The polygon file, like the `.layout` files, is a transcription of published cards and is not in
+this repository.

@@ -201,13 +201,20 @@ const SECONDARY = (() => {
     return (u && !u.dead && u.deployed) ? u : null;
   };
 
+  /* Remembered per clause text. The AI asks what a card would score from every square a unit
+     might stand on (js/ai.js, H12), and matching each clause against every pattern each time
+     was most of the cost of asking. */
+  const COMPILED = new Map();
   function compile(text) {
     const t = String(text || '').trim();
+    if (COMPILED.has(t)) return COMPILED.get(t);
+    let out = null;
     for (const [re, fn] of PATTERNS) {
       const m = re.exec(t);
-      if (m) return (c, prev) => fn(c, prev, m);
+      if (m) { out = (c, prev) => fn(c, prev, m); break; }
     }
-    return null;
+    COMPILED.set(t, out);
+    return out;
   }
 
   /* ------------------------------------------------------------------

@@ -277,6 +277,22 @@ class Game {
     this.w = size.w; this.h = size.h;
     this.pointsLimit = cfg.size;
     this.maxRounds = cfg.rounds || 5;
+    /* 06.01 — which sight rule this game is played under. Named here, it belongs to the game:
+       it is saved with it (serialise) and recorded with it (js/record.js), so a battle played
+       under sight between models replays under it. Left out, the game follows Game.SIGHT,
+       which is how the headless tools choose one for a whole run. */
+    if (cfg.sight === 'models' || cfg.sight === 'centre') this.sight = cfg.sight;
+    /* The army rules (js/armyrules.js) are played only by a game created with `armyRules: true`.
+       `this.rules` is null otherwise, every call into that file is behind `if (this.rules)`, and
+       no seeded game rolls a die it did not roll before. */
+    this.rules = null;
+    /* false: none.  true: each army's own army and detachment rules.  'full': those, and a
+       detachment's own stratagems and the choices on datasheets and enhancements. */
+    this._wantRules = cfg.armyRules != null ? (cfg.armyRules === 'full' ? 'full' : !!cfg.armyRules) : (Game.ARMY_RULES === 'full' ? 'full' : !!Game.ARMY_RULES);
+    /* Which rules update the core rules are read at. null is the rulebook as it
+       launched, which is what every number in the ledger before this setting
+       was played under; 'dec2026' is the 9 December 2026 update. */
+    this.slate = cfg.slate !== undefined ? (cfg.slate || null) : (Game.SLATE || null);
 
     // 12.04 fight-sequence state, re-stamped by fightOrder() each phase
     this.fightStep = 'done'; this.fightTurn = 0; this.fightPassed = [false, false];
@@ -357,6 +373,7 @@ class Game {
 
     this.autoAttachLeaders();          // 19.01 Muster Armies, before deployment
     this.dealSecondaries(cfg);
+    if (this._wantRules && typeof ARMY_RULES !== 'undefined') ARMY_RULES.init(this, cfg, this._wantRules === 'full');
     this.say('sys', `<b>${this.mission.name}</b> — ${this.deployMap.name} — ${this.layout.name}`);
     this.say('sys', 'Deployment: players alternate placing units in their own zone.');
   }
@@ -417,7 +434,9 @@ class Game {
          only guess from the Leader ability's prose, which cannot tell two
          identical squads apart when different leaders join them. */
       rosterIdx: idx == null ? null : idx,
-      leadsIdx: Array.isArray(entry.leads) ? entry.leads.slice() : null
+      leadsIdx: Array.isArray(entry.leads) ? entry.leads.slice() : null,
+      // The list names one WARLORD. Read by rules that pay out while it lives.
+      warlord: !!entry.warlord
     };
     Game.initGroups(u);
     this.units.push(u);
@@ -492,7 +511,10 @@ class Game {
   currentGroup(u) { return this.allocationOrder(u)[0] || null; }
 
   /** total OC across the surviving mix (14.02) */
-  unitOC(u) { return Game.ensureGroups(u).reduce((s, g) => s + g.n * g.oc, 0); }
+  unitOC(u) {
+    const extra = this.rules ? ARMY_RULES.ocBonus(this, u) : 0;
+    return Game.ensureGroups(u).reduce((s, g) => s + g.n * (g.oc + (g.oc > 0 ? extra : 0)), 0);
+  }
 
   /* =====================================================================
      19.01-19.04 — ATTACHED UNITS
@@ -647,9 +669,18 @@ class Game {
     if (u.leaders && u.leaders.length) p.leaderUids = u.leaders.map(l => l.uid);
     if (u.attachedTo) p.attachedToUid = u.attachedTo.uid;
     delete p.leaders; delete p.attachedTo;
+    /* 18 — a transport points at its passengers and each passenger points back, which is a
+       circle JSON cannot write. Left as live objects, the first undo snapshot or autosave
+       taken while anything was embarked threw "Converting circular structure to JSON": no
+       undo, no save, and on the game screen no AI phase, for any battle with a loaded
+       transport. Packed by uid and re-linked, exactly as a leader and its bodyguard are. */
+    if (u.embarkedIn) p.embarkedInUid = u.embarkedIn.uid;
+    if (u.cargo && u.cargo.length) p.cargoUids = u.cargo.map(c => c.uid);
+    delete p.embarkedIn; delete p.cargo;
     // derived caches — recomputed on demand, and `_pts` would otherwise put a
     // point per model into every autosave
-    delete p._pts; delete p._ptKey; delete p._aiThreat;
+    delete p._pts; delete p._ptKey; delete p._aiThreat; delete p._aiFights;
+    delete p._spC; delete p._spF;                       // sight points (Game.SIGHT = 'models')
     delete p._fpR; delete p._fpF; delete p._fpA; delete p._c; delete p._s;
     return p;
   }
@@ -670,6 +701,12 @@ class Game {
       const host = by.get(u.attachedToUid);
       if (host) u.attachedTo = host; else delete u.attachedTo;
       delete u.leaderUids; delete u.attachedToUid;
+      // 18 — transports and their passengers, both directions
+      const ride = by.get(u.embarkedInUid);
+      if (ride) u.embarkedIn = ride; else delete u.embarkedIn;
+      const riders = (u.cargoUids || []).map(id => by.get(id)).filter(Boolean);
+      if (riders.length) u.cargo = riders; else delete u.cargo;
+      delete u.embarkedInUid; delete u.cargoUids;
     }
   }
 
@@ -1203,9 +1240,14 @@ class Game {
        turn 2, when the "previous turn" was its opponent's and it had not fired
        in it. A full battle round too long. Counted in turns now. */
     if (!this.canHide(u)) return false;
-    if (u.shot) return false;                                  // this turn
-    if (u.shotTurn != null && (this.turnNo || 0) - u.shotTurn <= 1) return false;
-    return this.areas.some(a => this.hasDense(a) && this.whollyInArea(u, a));
+    if (!(this.rules && ARMY_RULES.keepsHidden(this, u))) {
+      if (u.shot) return false;                                  // this turn
+      if (u.shotTurn != null && (this.turnNo || 0) - u.shotTurn <= 1) return false;
+    }
+    /* The December 2026 update widened the first condition from "one or more
+       dense terrain features" to "one or more light/dense terrain features". */
+    const hides = this.since('dec2026') ? a => this.isObscuring(a) : a => this.hasDense(a);
+    return this.areas.some(a => hides(a) && this.whollyInArea(u, a));
   }
 
   /**
@@ -1248,6 +1290,9 @@ class Game {
 
     if (this.isHidden(b) && this.gap(a, b) > Game.DETECTION_RANGE) return false;
 
+    // 06.01 / 13.10 between MODELS rather than between unit centres — opt-in, see below
+    if (this.sightRule() === 'models') return this.sightCount(a, b, false) > 0;
+
     for (const area of this.areas) {
       if (!this.isObscuring(area)) continue;
       const poly = this.areaPoly(area);
@@ -1263,6 +1308,186 @@ class Game {
       if (segCrossesPoly(a, b, poly)) return false;
     }
     return true;
+  }
+
+  /* =====================================================================
+     SIGHT BETWEEN MODELS — 06.01, 04.02, 13.10.   Game.SIGHT = 'models'
+     ---------------------------------------------------------------------
+     hasLos above draws ONE line, unit centre to unit centre. The sourced text
+     asks a different question three times over:
+
+       06.01  line of sight runs "from any part of that model to any part of
+              the model being observed" — models, and any part of them;
+       13.10  two models are unseen only "if EVERY line of sight drawn between"
+              them crosses an obscuring area — one clear line is enough;
+       04.02  a target must be visible "to the model that has that weapon" —
+              so the models that cannot see do not shoot.
+
+     The centre ray errs almost entirely one way: it denies a great many
+     sight lines the rules allow. A ten-model squad with three models round the corner of
+     a ruin sees nothing; a Knight with its base centre behind a wall and half
+     its hull in the open cannot be shot. On the 20 published boards the centre
+     ray connects 15% of (gun unit, enemy in range) pairs; the rule below
+     connects 38% of the same pairs (docs/GLIDEPATH.md, 2027-01-01, later).
+
+     WHAT THIS DOES. Each unit gets SIGHT POINTS — its derived model positions
+     (modelPoints), or for a single large model its centre and eight points of
+     its footprint, which is the "any part of that model" half that one point
+     per model cannot say. A unit is visible if any sight point of one has a
+     clear line to any sight point of the other; the exemption for an area a
+     model stands in is applied per point, as 13.10 words it. sightShare is the
+     fraction of the firer's models that have such a line, and attackCount
+     scales the bearers of a ranged weapon by it, which is 04.02.
+
+     WHAT IT DOES NOT DO. Model bases have no width here (a 32mm base is 0.6"
+     from centre to edge), other units do not block sight (they barely do in
+     the rules: a 1mm line between any two parts nearly always exists), Hidden
+     (13.09) is still asked of the unit, and Solid (13.11) is still "a dense
+     feature blocks at every height", exactly as above.
+
+     OFF BY DEFAULT, because every recorded game and every number in
+     GLIDEPATH was produced with the centre ray and a different sight rule is
+     a different game. A game can name its own rule (`new Game({ sight })`,
+     the Battle Setup screen), and then carries it through a save and a
+     recording; one that names none follows this static, which is what
+     `--sight models` on the headless tools sets. What it does to results is
+     in GLIDEPATH, 2027-01-01 (later).
+     ===================================================================== */
+  /** Whether a game plays the army rules when its creator does not say (see the constructor). */
+  static ARMY_RULES = false;
+  static SLATE = null;            // null | 'dec2026' — the default for a game that names none
+  /** True when the game is played at or after the named rules update. */
+  since(slate) { return slate === 'dec2026' ? this.slate === 'dec2026' : false; }
+  static SIGHT = 'centre';        // 'centre' | 'models' — the default for a game that names none
+  static SIGHT_CAP = 9;           // sight points per unit when asking "can it see at all"
+  /** The rule THIS game is played under. */
+  sightRule() { return this.sight || Game.SIGHT; }
+
+  /** Everything that stops a line: obscuring areas and dense features, boxed. */
+  sightBlockers() {
+    const F = this.features;
+    if (this._sb && this._sbFor === F) return this._sb;
+    const out = [];
+    const add = (poly, kind) => {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const p of poly) {
+        if (p.x < x0) x0 = p.x; if (p.x > x1) x1 = p.x;
+        if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y;
+      }
+      out.push({ poly, kind, x0, y0, x1, y1 });
+    };
+    for (const a of this.areas) if (this.isObscuring(a)) add(this.areaPoly(a), 'area');   // 13.10
+    for (const f of F) if (f.cat === 'dense') add(rectPoly(f), 'dense');                  // 13.11
+    this._sbFor = F; this._sb = out;
+    return out;
+  }
+
+  /**
+   * The points a unit sees and is seen from. `full` returns every derived model
+   * position (for 04.02, which counts models); otherwise at most SIGHT_CAP of
+   * them — the ends and middle of the front, middle and rear ranks, which are
+   * the models that see round a corner first.
+   *
+   * Each point carries `in`: the blockers it stands inside, which 13.10 and
+   * 13.11 both exempt. Cached against position, footprint and model count, the
+   * same key modelPoints uses, because the AI asks this of every candidate
+   * position against every enemy.
+   */
+  sightPoints(u, full) {
+    const n = Math.max(1, u.models | 0);
+    const B = this.sightBlockers();
+    const sized = u.radius != null || u.hw != null;
+    const key = sized ? `${u.x.toFixed(3)},${u.y.toFixed(3)},${this.fpKey(u)},${n}` : null;
+    const slot = full ? '_spF' : '_spC';
+    const hit = u[slot];
+    if (hit && key && hit.key === key && hit.for === B) return hit.pts;
+
+    let pts;
+    if (!sized) {
+      pts = [{ x: u.x, y: u.y }];                       // a bare point: tests, tools
+    } else if (n === 1) {
+      /* One model, so "any part of that model" is its whole footprint. The
+         edge midpoints sit on the box; the diagonals are pulled in to 0.7 so
+         they stay inside a round base of the same area (0.7·√2·0.886r = 0.88r). */
+      const f = this.fpAt(u);
+      const c = Math.cos(f.facing || 0), s = Math.sin(f.facing || 0);
+      const at = (lx, ly) => ({ x: f.x + lx * c - ly * s, y: f.y + lx * s + ly * c });
+      const hw = f.hw || 0, hh = f.hh || 0, k = 0.7;
+      pts = [at(0, 0), at(hw, 0), at(-hw, 0), at(0, hh), at(0, -hh),
+             at(hw * k, hh * k), at(-hw * k, hh * k), at(hw * k, -hh * k), at(-hw * k, -hh * k)];
+    } else {
+      const all = this.modelPoints(u);
+      if (full || all.length <= Game.SIGHT_CAP) pts = all.map(p => ({ x: p.x, y: p.y }));
+      else {
+        /* modelPoints lays ranks out in order, `cols` to a rank with a short
+           last one. Take first / middle / last of the first, middle and last
+           ranks. */
+        const f = this.fpAt(u);
+        const cols = Math.max(1, Math.round(Math.sqrt(n * (f.hw / (f.hh || 1e-6)))));
+        const rows = Math.max(1, Math.ceil(n / cols));
+        const pick = new Set();
+        for (const r of [0, rows >> 1, rows - 1]) {
+          const start = r * cols, len = Math.min(cols, n - start);
+          if (len <= 0) continue;
+          pick.add(start); pick.add(start + (len >> 1)); pick.add(start + len - 1);
+        }
+        pts = [...pick].sort((i, j) => i - j).map(i => ({ x: all[i].x, y: all[i].y }));
+      }
+    }
+    for (const p of pts) {
+      p.in = null;
+      for (let i = 0; i < B.length; i++) {
+        const b = B[i];
+        if (p.x < b.x0 || p.x > b.x1 || p.y < b.y0 || p.y > b.y1) continue;
+        if (pointInPoly(p, b.poly)) (p.in || (p.in = [])).push(i);
+      }
+    }
+    if (key) u[slot] = { key, for: B, pts };
+    return pts;
+  }
+
+  /** One line between two sight points: clear unless it crosses a blocker neither stands in. */
+  sightClear(p, q, B) {
+    const x0 = p.x < q.x ? p.x : q.x, x1 = p.x < q.x ? q.x : p.x;
+    const y0 = p.y < q.y ? p.y : q.y, y1 = p.y < q.y ? q.y : p.y;
+    for (let i = 0; i < B.length; i++) {
+      const b = B[i];
+      if (b.x1 < x0 || b.x0 > x1 || b.y1 < y0 || b.y0 > y1) continue;
+      if ((p.in && p.in.includes(i)) || (q.in && q.in.includes(i))) continue;
+      if (segCrossesPoly(p, q, b.poly)) return false;
+    }
+    return true;
+  }
+
+  /**
+   * How many of a's sight points have a clear line to any of b's.
+   * `full` asks every model of a rather than the capped set. `every` counts
+   * them all; without it the answer stops at the first, which is all "is it
+   * visible" needs.
+   */
+  sightCount(a, b, full, every) {
+    const B = this.sightBlockers();
+    const P = this.sightPoints(a, full), Q = this.sightPoints(b, false);
+    let n = 0;
+    for (const p of P) {
+      for (const q of Q) if (this.sightClear(p, q, B)) { n++; break; }
+      if (n && !every) return n;
+    }
+    return n;
+  }
+
+  /**
+   * 04.02 — the share of a's models that can see b, 0 to 1. Under the centre
+   * ray this is all of them or none, which is what the engine has always done.
+   * `full` asks every model; the AI passes false and settles for the capped set,
+   * since it asks for every square it considers standing on.
+   */
+  sightShare(a, b, full) {
+    if (this.sightRule() !== 'models') return this.hasLos(a, b) ? 1 : 0;
+    if (this.isHidden(b) && this.gap(a, b) > Game.DETECTION_RANGE) return 0;   // 13.09
+    if (Math.max(1, a.models | 0) === 1) return this.sightCount(a, b, false) > 0 ? 1 : 0;
+    const P = this.sightPoints(a, !!full);
+    return this.sightCount(a, b, !!full, true) / P.length;
   }
 
   /**
@@ -1282,9 +1507,10 @@ class Game {
    * attacking model" is per-attacking-model in the rules; sampling both ends
    * would square the cost for a distinction that the blob cannot really honour.
    */
+  hasStealth(u) { return (u.def.abilities || []).some(x => /\bStealth\b/i.test(x.n)); }
   hasCover(shooter, target) {
     // Stealth (24.33) confers the benefit of cover outright
-    if ((target.def.abilities || []).some(x => /\bStealth\b/i.test(x.n))) return true;
+    if (this.hasStealth(target)) return true;
     const infantry = this.canHide(target);
     return this.modelPoints(target).every(pt => this.pointInCover(shooter, pt, infantry));
   }
@@ -1690,14 +1916,22 @@ class Game {
   }
 
   beginBattle() {
-    // Resolve Pre-battle Abilities comes after deployment and before the battle
-    this.resolveScoutMoves();
+    /* Determine the first turn, THEN resolve pre-battle abilities. The two used to run the other
+       way round. 24.32 only says a scout move happens in "the Resolve Pre-battle Abilities step",
+       and the mission sequence is not among the sections in data/rules_core.json, so the order
+       here is taken from play: in a real 11th-edition game (docs/GLIDEPATH.md, 2027-01-01
+       evening) the roll-off comes first and each player scouts knowing who has the first turn,
+       which is most of what a scout move is decided on. A scout move rolls nothing, so the dice
+       are drawn at the same point in the stream either way and no seeded game changes. */
+    if (this.rules) ARMY_RULES.beginBattle(this);            // an oath is sworn before the roll-off
     const r0 = d6(this.rand), r1 = d6(this.rand);
     this.firstPlayer = r0 >= r1 ? 0 : 1;
     this.say('sys', `Roll-off for first turn: ${r0} vs ${r1} — <b>${this.armyNames[this.firstPlayer]}</b> takes the first turn.`);
+    this.resolveScoutMoves();
     this.round = 1;
     this.activePlayer = this.firstPlayer;
     this.phase = 'command';
+    if (this.rules) ARMY_RULES.startRound(this);             // "at the start of the battle round"
     this.startTurn();
   }
 
@@ -1738,6 +1972,7 @@ class Game {
     // units of the inactive player may still fight, so clear their fight flag too
     this.units.filter(u => u.owner !== p).forEach(u => { u.fought = false; });
     this.say('sys', `— Battle Round ${this.round}: <b>${this.armyNames[p]}</b>'s turn — both players +1 CP (08.02)`);
+    if (this.rules) ARMY_RULES.startTurn(this, p);           // "at the start of your Command phase"
     this.battleShockTests(p);
   }
 
@@ -1803,7 +2038,7 @@ class Game {
    * Escape and 24.35 MOBILE both demand a roll mid-turn, and a second copy of
    * the Synapse and Mob Rule handling would have drifted from this one.
    */
-  battleShockRoll(u) {
+  battleShockRoll(u, mod) {
     const p = u.owner;
     // 15.04 Insane Bravery — declared before the roll, so it lands here
     if (u.autoPassShock) {
@@ -1819,14 +2054,14 @@ class Game {
       this.say('p' + p, `<b>${u.name}</b> is within Synapse — auto-pass.`);
       return false;
     }
-    const a = d6(this.rand), b = d6(this.rand), tot = a + b;
+    const a = d6(this.rand), b = d6(this.rand), tot = a + b + (mod || 0);
     // Mob Rule lowers the number the roll has to reach, because Ld is a target
     // number (01.06). Adding to it, which is what this did, made a bigger mob
     // break MORE often.
     const mob = u.def.abilities.some(x => /Mob Rule/i.test(x.n)) ? Math.min(2, Math.floor(u.models / 5)) : 0;
-    const ld = Math.max(2, u.def.ld - mob);
+    const ld = Math.max(2, u.def.ld - mob - (this.rules ? ARMY_RULES.ldBonus(this, u) : 0));
     u.battleShocked = tot < ld;
-    this.say('p' + p, `<b>${u.name}</b> Battle-shock: <span class="dice">${a}+${b}=${tot} vs Ld ${ld}+</span> — ${u.battleShocked ? '<b>SHAKEN</b>' : 'holds'}`);
+    this.say('p' + p, `<b>${u.name}</b> Battle-shock: <span class="dice">${a}+${b}${mod ? (mod > 0 ? '+' : '') + mod : ''}=${tot} vs Ld ${ld}+</span> — ${u.battleShocked ? '<b>SHAKEN</b>' : 'holds'}`);
     return u.battleShocked;
   }
 
@@ -1837,12 +2072,12 @@ class Game {
    * model" is the model COUNT, and the mortal wounds land through the ordinary
    * allocation groups, so a squad loses its rank and file first.
    */
-  hazardRolls(u, count) {
+  hazardRolls(u, count, mod) {
     const many = u.def.kw.includes('MONSTER') || u.def.kw.includes('VEHICLE');
     const rolls = [];
     let mortal = 0;
     for (let i = 0; i < (count == null ? u.models : count); i++) {
-      const r = d6(this.rand);
+      const r = d6(this.rand) + (mod || 0);
       rolls.push(r);
       if (r <= 2) mortal += many ? 3 : 1;
     }
@@ -1862,6 +2097,7 @@ class Game {
   nextPhase() {
     if (this.gameOver) return;
     if (this.phase === 'deploy') return;
+    if (this.rules) ARMY_RULES.endPhase(this);
     this.scoreObjectives();          // 14.02 — determined at the end of EACH phase
     this.applySecuring();            // 14.03
     // most primaries score at the end of the Command phase; the fifth battle
@@ -1903,6 +2139,7 @@ class Game {
     this.fightStep = 'ff';
     this.fightTurn = this.activePlayer;
     this.fightPassed = [false, false];
+    if (this.rules) ARMY_RULES.startFight(this);             // stances taken "at the start of the Fight phase"
     /* 12.02 PILE IN is step 2 of the phase -- BOTH players move all their
        eligible units, the active player first -- and it happens before anyone
        fights. Running it here rather than leaving it to each driver is what
@@ -2011,15 +2248,18 @@ class Game {
       this.say('p' + u.owner, `<b>${u.name}</b> streaks off the battlefield and returns to reserves (23.02).`);
     }
 
+    if (this.rules) ARMY_RULES.endTurn(this, p);
     // hand over
     if (this.activePlayer === this.firstPlayer) {
       this.activePlayer = 1 - this.firstPlayer;
     } else {
       // 20.04 — reserves that never arrived are destroyed at the end of round 3
       if (this.round === 3) this.cullReserves();
+      if (this.rules) ARMY_RULES.endRound(this);
       this.round++;
       this.activePlayer = this.firstPlayer;
       if (this.round > this.maxRounds) return this.finish();
+      if (this.rules) ARMY_RULES.startRound(this);
     }
     this.phase = 'command';
     this.startTurn();
@@ -2180,6 +2420,7 @@ class Game {
   /* ---------------- movement ---------------- */
   moveAllowance(u) {
     let m = u.def.m;
+    if (this.rules) m += ARMY_RULES.moveBonus(this, u);
     if (u.moveMode === 'advance') m += u.advanceRoll;
     if (u.skies) m = Math.max(0, m - Game.SKIES_COST);      // 21.03
     return m;
@@ -2198,6 +2439,7 @@ class Game {
     if (u.advanceRoll) return u.advanceRoll;
     u.advanceRoll = d6(this.rand);
     this.say('p' + u.owner, `<b>${u.name}</b> Advance roll: <span class="dice">D6 = ${u.advanceRoll}</span> — ${u.def.m + u.advanceRoll}" available.`);
+    if (this.rules) { u.advanceRerolled = false; u.advanceRoll = ARMY_RULES.advanceRoll(this, u, u.advanceRoll); }
     return u.advanceRoll;
   }
 
@@ -2243,7 +2485,10 @@ class Game {
       }
     }
 
-    let allowance = u.def.m, roll = 0;
+    /* A rule's bonus to Move counts here as it does in moveAllowance(). It did not: the check read
+       the printed Move alone, so a unit given 2" by its army rule was refused the last 2" of every
+       move, and a driver that planned with the bonus had its best destination turned down. */
+    let allowance = u.def.m + (this.rules ? ARMY_RULES.moveBonus(this, u) : 0), roll = 0;
     if (mode === 'advance') { roll = u.advanceRoll || this.rollAdvance(u); allowance += roll; }
     // 21.03 — taking to the skies costs 2" off whatever the maximum would be
     if (u.skies) allowance = Math.max(0, allowance - Game.SKIES_COST);
@@ -2288,9 +2533,14 @@ class Game {
        destination is validated, because an illegal move was never made and
        must not cost anything. */
     const wasShocked = u.battleShocked;
+    if (mode === 'fallback' && this.rules) {
+      if (ARMY_RULES.forceDesperate(this, u, escape) && escape === 'ordered') escape = 'desperate';
+      ARMY_RULES.onFallBack(this, u);
+    }
     if (escape === 'desperate') {
       this.say('p' + u.owner, `<b>${u.name}</b> makes a Desperate Escape (09.07).`);
-      this.hazardRolls(u);
+      this.hazardRolls(u, null, this.rules ? ARMY_RULES.hazardMod(this, u) : 0);
+      if (this.rules && !u.dead) { const extra = ARMY_RULES.extraHazards(this, u); if (extra) this.hazardRolls(u, extra.count, extra.mod); }
       if (u.dead) { u.moveMode = mode; u.movedDist = 0; this.endMobileMove(u); u.skies = false; return null; }
     }
 
@@ -2312,6 +2562,7 @@ class Game {
       (roll ? ` <span class="dice">(Advance D6=${roll})</span>` : ''));
     // 09.07 AFTER MOVING — a steady unit that chose Desperate Escape tests nerve
     if (escape === 'desperate' && !wasShocked) this.battleShockRoll(u);
+    if (this.rules) ARMY_RULES.onMoveEnd(this, u);
     this.endMobileMove(u);           // 24.35 — the D6 is rolled when the move ends
     u.skies = false;                 // 21.03 — declared per move
     return null;
@@ -2400,7 +2651,7 @@ class Game {
   /** 10.02 — every shooting type this unit could select right now. */
   shootingTypes(u) {
     if (u.dead || u.shot || u.owner !== this.activePlayer) return [];
-    if (u.moveMode === 'fallback') return [];              // 09.07 — cannot shoot
+    if (u.moveMode === 'fallback' && !(this.rules && ARMY_RULES.shootAfterFallBack(this, u))) return [];   // 09.07 — cannot shoot
     const R = (u.def.weapons || []).filter(w => w.type === 'R');
     if (!R.length) return [];
     const eng = this.isEngaged(u);
@@ -2409,7 +2660,7 @@ class Game {
     const adv = u.moveMode === 'advance' && !advOk;
     const out = [];
     if (!eng && !adv) out.push('normal');
-    if (!eng && u.moveMode === 'advance' && R.some(w => hasKw(w, 'Assault'))) out.push('assault');
+    if (!eng && u.moveMode === 'advance' && (R.some(w => hasKw(w, 'Assault')) || (this.rules && ARMY_RULES.assaultAll(this, u)))) out.push('assault');
     if (eng && !adv && (R.some(Game.isCQ) || this.isBulk(u))) out.push('close-quarters');
     if (!eng && !adv && R.some(w => hasKw(w, 'Indirect Fire'))) out.push('indirect');
     return out;
@@ -2437,7 +2688,7 @@ class Game {
     if (!t) return false;
     const cq = Game.isCQ(w);
 
-    if (t === 'assault') return hasKw(w, 'Assault');       // 10.05
+    if (t === 'assault') return hasKw(w, 'Assault') || !!(this.rules && ARMY_RULES.assaultAll(this, u));       // 10.05
     if (t === 'close-quarters') {
       // 10.06 — non-MONSTER/VEHICLE models may only select [CLOSE-QUARTERS]
       return this.isBulk(u) ? true : cq;
@@ -2666,7 +2917,8 @@ class Game {
     if (u.dead || u.owner !== this.activePlayer || u.charged) return false;
     if (this.isAircraft(u)) return false;         // 23.04 — never eligible to charge
     if (u.noChargeThisTurn) return false;         // 18.04/18.05 disembark, this turn
-    if (u.moveMode === 'advance' || u.moveMode === 'fallback') return false;
+    if ((u.moveMode === 'advance' || u.moveMode === 'fallback') &&
+        !(this.rules && ARMY_RULES.chargeAfter(this, u, u.moveMode))) return false;
     if (this.isEngaged(u)) return false;
     return true;
   }
@@ -2845,6 +3097,10 @@ class Game {
      onto an objective (objective consolidation). Both are real scoring
      mechanics that the engine simply did not have.
      ===================================================================== */
+  /** How far a unit may pile in or consolidate: 3", or what an army rule makes it. */
+  pileMax(u, base) { return this.rules ? ARMY_RULES.pileMax(this, u, base) : base; }
+  /** One model's attacks with a weapon, rolled. */
+  rollWeaponAttacks(w) { return rollDice(w.a, this.rand).total; }
   static PILE_IN_MAX = 3;
   static PILE_IN_REACH = 5;
   static CONSOLIDATE_MAX = 3;
@@ -2907,7 +3163,7 @@ class Game {
     const started = this.engagedWith(u);
     const tgt = this.pileInTargets(u).slice().sort((a, b) => this.gap(u, a) - this.gap(u, b))[0];
     if (!tgt) return 'nothing to pile in toward';
-    const moved = this.moveToward(u, tgt, Game.PILE_IN_MAX, started);
+    const moved = this.moveToward(u, tgt, this.pileMax(u, Game.PILE_IN_MAX), started);
     u.piledIn = true;
     // 12.03 AFTER MOVING — the unit must end engaged; if it could not get there,
     // the move simply achieved nothing, which is legal (it may move 0")
@@ -2951,10 +3207,10 @@ class Game {
     if (this.isEngaged(u)) return 'ongoing';
     const near = this.units.filter(t => t.owner !== u.owner && !t.dead && t.deployed &&
                                         this.canReach(u, t) &&
-                                        this.gap(u, t) <= Game.CONSOLIDATE_MAX);
+                                        this.gap(u, t) <= this.pileMax(u, Game.CONSOLIDATE_MAX));
     if (near.length) return 'engaging';
     const obj = this.objectives.filter(o => !o.razed &&
-                                            this.gapToArea(u, o.area) <= Game.CONSOLIDATE_MAX);
+                                            this.gapToArea(u, o.area) <= this.pileMax(u, Game.CONSOLIDATE_MAX));
     if (obj.length) return 'objective';
     return null;
   }
@@ -3626,6 +3882,7 @@ class Game {
     u.deployed = true; u.inReserve = false;
     u.everIngressed = true;            // 20.04 — the exception to the round-3 cull
     u.arrivedThisTurn = true;          // 20.04 — no other move until the Charge phase
+    u.arrivedTurnNo = this.turnNo || 0;
     u.moveMode = 'stationary'; u.movedDist = 0;
     this.say('p' + u.owner, `<b>${u.name}</b> arrives from reserves${this.canDeepStrike(u) ? ' by Deep Strike' : ''}.`);
     return null;
@@ -3704,6 +3961,14 @@ class Game {
     for (const p of [0, 1]) {
       for (const u of this.units) {
         if (u.owner !== p || !this.canScout(u)) continue;
+        /* A driver may choose where a unit scouts to (js/ai.js does, under `deploy`):
+           `false` is "stay where it is", a point is tried, and anything else -- no chooser, no
+           answer, or a point the rules refuse -- falls through to the default below. */
+        if (typeof this.scoutChooser === 'function') {
+          const c = this.scoutChooser(u);
+          if (c === false) continue;
+          if (c && !this.scoutMove(u, c.x, c.y)) continue;
+        }
         const max = this.scoutDistance(u);
         const o = this.objectives.slice()
           .sort((a, b) => this.gapToArea(u, a.area) - this.gapToArea(u, b.area))[0];
@@ -3796,17 +4061,17 @@ class Game {
         .sort((a, b) => this.gapToArea(u, a.area) - this.gapToArea(u, b.area))[0];
       // 12.08 — end within range of it if possible, or closer to it if not, so
       // close all the way rather than stopping at engagement range
-      const moved = this.moveToward(u, { x: o.x, y: o.y, radius: 0 }, Game.CONSOLIDATE_MAX, null, 0);
+      const moved = this.moveToward(u, { x: o.x, y: o.y, radius: 0 }, this.pileMax(u, Game.CONSOLIDATE_MAX), null, 0);
       if (moved > 0.01) this.say('p' + u.owner, `<b>${u.name}</b> consolidates ${moved.toFixed(1)}" onto an objective.`);
       return null;
     }
     const started = mode === 'ongoing' ? this.engagedWith(u) : null;
     const pool = mode === 'ongoing' ? this.engagedWith(u)
       : this.units.filter(t => t.owner !== u.owner && !t.dead && t.deployed &&
-                               this.gap(u, t) <= Game.CONSOLIDATE_MAX);
+                               this.gap(u, t) <= this.pileMax(u, Game.CONSOLIDATE_MAX));
     const tgt = pool.slice().sort((a, b) => this.gap(u, a) - this.gap(u, b))[0];
     if (!tgt) return null;
-    const moved = this.moveToward(u, tgt, Game.CONSOLIDATE_MAX, started);
+    const moved = this.moveToward(u, tgt, this.pileMax(u, Game.CONSOLIDATE_MAX), started);
     if (moved > 0.01) {
       this.say('p' + u.owner, `<b>${u.name}</b> consolidates ${moved.toFixed(1)}" toward <b>${tgt.name}</b>.`);
     }
@@ -3967,6 +4232,8 @@ class Game {
       if (!a.choice) c.fx.push(...r.fx);
       c.report.push({ n: a.n, status, fx: r.parsed || [], src: a.src || '', note: a.note || '' });
     }
+    // what the army rules give this datasheet; each waits on a state only a game with `armyRules` can have
+    if (typeof ARMY_RULES !== 'undefined') c.fx.push(...ARMY_RULES.fx(def));
     Game._fxCache.set(def, c);
     return c;
   }
@@ -3983,6 +4250,8 @@ class Game {
     if (f.phase === 'M' && !isMelee) return false;
     if (f.phase === 'R' && isMelee) return false;
     const self = f.who === 'def' ? tgt : att, c = f.cond || {};
+    if ((c.state || c.det) && !(this.rules && ARMY_RULES.holds(this, self, c))) return false;
+    if (f.approx && this.rules && ARMY_RULES.plays(this, self.owner, f.src)) return false;
     if (f.kwReq && !f.kwReq.every(k => self.def.kw.includes(k))) return false;
     if (f.weapon && !String(w.n).toLowerCase().replace(/[^a-z0-9]+/g, ' ').includes(f.weapon.replace(/[^a-z0-9]+/g, ' ').trim())) return false;
     if (c.charged && !att.charged) return false;
@@ -4019,6 +4288,7 @@ class Game {
       if (e.rrWound) out.rrWound = (out.rrWound === 'all' || e.rrWound === 'all') ? 'all' : 1;
       if (e.rrDmg) out.rrDmg = true;
       if (e.grant) out.grant.push(...e.grant);
+      if (e.ignoreMods) out.ignoreMods = true;
       out.any = true; out.src.push(f.src);
     };
     const mine = Game.readFx(att.def).fx;
@@ -4072,8 +4342,14 @@ class Game {
     return Math.max(1, Math.floor(u.models / 5));      // special / heavy weapons
   }
 
-  attackCount(u, w, target) {
-    const n = this.bearers(u, w);
+  attackCount(u, w, target, share) {
+    let n = this.bearers(u, w);
+    /* 04.02 — "visible to the model that has that weapon". `share` is the
+       fraction of the unit's models with a line to the target (sightShare); it
+       is only ever passed under Game.SIGHT = 'models'. Which model carries
+       which weapon is not tracked, so the bearers are scaled in proportion,
+       and a unit that can see at all always fires at least one. */
+    if (share > 0 && share < 1) n = Math.max(1, Math.round(n * share));
     let bonus = 0;
     if (hasKw(w, 'Rapid Fire') && this.gap(u, target) <= w.rng / 2) bonus += kwVal(w, 'Rapid Fire');
     // 11e prints [BLAST X]: X attacks per five models. Plain [BLAST] is X = 1.
@@ -4101,6 +4377,8 @@ class Game {
    */
   resolveAttacks(att, tgt, weapons, isMelee, opts) {
     opts = opts || {};
+    if (this.rules) ARMY_RULES.onAttack(this, att, tgt, isMelee, opts);      // "when this unit is selected to shoot / to fight"
+    const rr = this.rules ? ARMY_RULES.rerolls(this, att, isMelee) : null;   // single re-rolls this activation still has
     weapons = weapons.map(w => this.fxWeapon(att, tgt, Game.weaponVs(w, tgt), isMelee));   // see weaponVs() and FX
     const report = { attacker: att.name, target: tgt.name, blocks: [], totalDamage: 0, slain: 0, mortals: 0 };
     let carriedDamage = 0;
@@ -4110,6 +4388,9 @@ class Game {
     const indirectShoot = shootType === 'indirect';
     const cover = !isMelee && (this.hasCover(att, tgt) ||
       (indirectShoot && weapons.some(w => hasKw(w, 'Indirect Fire'))));
+
+    // 04.02 under Game.SIGHT = 'models': only the models that can see the target fire
+    const share = (!isMelee && !indirectShoot && this.sightRule() === 'models') ? this.sightShare(att, tgt, true) : null;
 
     for (const w of weapons) {
       // 24 [ONE SHOT] — this weapon may only be used once per battle.
@@ -4122,11 +4403,12 @@ class Game {
       const anti = antiSpec(w);
 
       /* --- attacks --- */
-      const ac = this.attackCount(att, w, tgt);
+      const ac = this.attackCount(att, w, tgt, share);
       // 04.02 — a melee weapon split across targets brings only its share here
       if (opts.attacks != null) ac.total = opts.attacks;
       if (!ac.total) continue;
       blk.note.push(`${ac.bearers} model${ac.bearers === 1 ? '' : 's'} × A${ac.perModel} = ${ac.total} attacks`);
+      if (share > 0 && share < 1) blk.note.push(`${Math.round(share * 100)}% of the unit's models can see the target (04.02)`);
 
       /* --- hits --- */
       let hits = 0, critHits = 0, autoWounds = 0;
@@ -4204,12 +4486,15 @@ class Game {
         }
 
         // 13.08 — the benefit of cover worsens the attack's BS by 1.
-        if (cover && !hasKw(w, 'Ignores Cover')) { bsMod -= 1; blk.note.push('target has cover (-1 BS)'); }
+        /* 24.18 since December 2026: against a unit with Stealth the ability
+           has no effect at all; against anything else it is as before. */
+        const ignCover = hasKw(w, 'Ignores Cover') && !(this.since('dec2026') && this.hasStealth(tgt));
+        if (cover && !ignCover) { bsMod -= 1; blk.note.push('target has cover (-1 BS)'); }
         /* 15.10 Smokescreen grants the benefit of cover, so it is the same
            bucket. `tgt.smokescreen && ...` matters: both sides are undefined on
            a bare test harness, and `undefined === undefined` handed EVERY attack
            in the statistical suite a cover penalty -- a 3+ became a 4+. */
-        else if (tgt.smokescreen && tgt.smokescreen === this.phase && !hasKw(w, 'Ignores Cover')) {
+        else if (tgt.smokescreen && tgt.smokescreen === this.phase && !ignCover) {
           bsMod -= 1; blk.note.push('Smokescreen: the target has cover (15.10)');
         }
 
@@ -4248,6 +4533,10 @@ class Game {
           blk.note.push('plunging fire: +1 BS (22.05)');
         }
 
+        if (w._fx && w._fx.ignoreMods && (bsMod < 0 || hitMod < 0)) {
+          bsMod = Math.max(0, bsMod); hitMod = Math.max(0, hitMod);
+          blk.note.push(`modifiers to BS and the hit roll ignored (${w._fx.src.join(', ')})`);
+        }
         bsMod = Math.max(-Game.MOD_CAP, Math.min(Game.MOD_CAP, bsMod));
         hitMod = Math.max(-Game.MOD_CAP, Math.min(Game.MOD_CAP, hitMod));
         if (bsMod && hitMod) {
@@ -4279,8 +4568,17 @@ class Game {
         }
         const rrHit = w._fx && w._fx.rrHit;
         for (let i = 0; i < ac.total; i++) {
-          let r = d6(this.rand);
-          if (rrHit && r !== 6 && (r === 1 || r < target) && (rrHit === 'all' || r === 1)) r = d6(this.rand);
+          let r = d6(this.rand), again = false;
+          if (rrHit && r !== 6 && (r === 1 || r < target) && (rrHit === 'all' || r === 1)) { r = d6(this.rand); again = true; }
+          /* One re-roll for the whole activation (an oath, a detachment). A re-roll that may
+             be spent on a hit OR a wound OR damage is kept for a wound unless this weapon has
+             so few attacks, or hits so hard, that the miss is the thing to buy back. */
+          if (rr && !again && r !== 6 && (r === 1 || r < target)) {
+            if (rr.hit > 0) { rr.hit--; r = d6(this.rand); blk.note.push('one hit roll re-rolled'); }
+            else if (rr.any > 0 && (ac.total <= 2 || parseDice(w.d).flat + parseDice(w.d).n * (parseDice(w.d).sides + 1) / 2 >= 3)) {
+              rr.any--; r = d6(this.rand); blk.note.push('the one re-roll spent on a hit roll');
+            }
+          }
           if (r === 6) { critHits++; hits++; hitDice.push({ v: r, res: 'crit' }); }
           else if (r >= target && r !== 1) { hits++; hitDice.push({ v: r, res: 'pass' }); }
           else hitDice.push({ v: r, res: 'fail' });
@@ -4318,6 +4616,7 @@ class Game {
          the second contributor does not have to remember the rule. Unlike the hit
          sequence there is no characteristic bucket to keep apart: S vs T is
          resolved into `need` before any modifier applies. */
+      if (w._fx && w._fx.ignoreMods && wmod < 0) wmod = 0;
       wmod = Math.max(-Game.MOD_CAP, Math.min(Game.MOD_CAP, wmod));
       const wTarget = Math.max(2, Math.min(6, need - wmod));
       const critWoundOn = anti && tgt.def.kw.includes(anti.kw) ? anti.on : 6;
@@ -4335,6 +4634,10 @@ class Game {
         if (res === 'fail' && hasKw(w, 'Twin-linked')) { woundDice.pop(); res = rollWound(); }
         else if (res === 'fail' && w._fx && w._fx.rrWound &&
                  (w._fx.rrWound === 'all' || woundDice[woundDice.length - 1].v === 1)) { woundDice.pop(); res = rollWound(); }
+        else if (res === 'fail' && rr && (rr.wound > 0 || rr.any > 0)) {
+          if (rr.wound > 0) rr.wound--; else rr.any--;
+          woundDice.pop(); res = rollWound(); blk.note.push('one wound roll re-rolled');
+        }
         if (res === 'crit') { if (hasKw(w, 'Devastating Wounds')) devast++; else wounds++; }
         else if (res === 'pass') wounds++;
       }
@@ -4374,16 +4677,25 @@ class Game {
         groupsHit.add(g.name);
         let need = Math.min(7, Math.max(2, g.sv + ap));
         // an ion shield and its kin: "against ranged attacks only" (def.invRanged)
-        if (g.inv && g.inv < need && !(isMelee && tgt.def.invRanged)) need = g.inv;
+        const inv = this.rules ? ARMY_RULES.inv(this, tgt, g.inv) : g.inv;
+        if (inv && inv < need && !(isMelee && tgt.def.invRanged && inv === g.inv)) need = inv;
         const saved = need <= 6 && r >= need && r !== 1;
         if (saved) { saveDice.push({ v: r, res: 'pass' }); continue; }
         saveDice.push({ v: r, res: 'fail' });
         failed++;
         let dmg = rollDice(w.d, this.rand).total + meltaBonus;
+        let dmgAgain = false;
         if (w._fx) {
-          if (w._fx.rrDmg && typeof w.d === 'string' && dmg - meltaBonus < w._fx.rrAvg) dmg = rollDice(w.d, this.rand).total + meltaBonus;
-          dmg = Math.max(1, dmg + w._fx.dmg);
+          if (w._fx.rrDmg && typeof w.d === 'string' && dmg - meltaBonus < w._fx.rrAvg) { dmg = rollDice(w.d, this.rand).total + meltaBonus; dmgAgain = true; }
         }
+        if (rr && !dmgAgain && (rr.dmg > 0 || rr.any > 0) && typeof w.d === 'string' && /d/i.test(w.d)) {
+          const pd = parseDice(w.d);
+          if (dmg - meltaBonus < pd.flat + pd.n * (pd.sides + 1) / 2) {
+            if (rr.dmg > 0) rr.dmg--; else rr.any--;
+            dmg = rollDice(w.d, this.rand).total + meltaBonus; blk.note.push('one damage roll re-rolled');
+          }
+        }
+        if (w._fx) dmg = Math.max(1, dmg + w._fx.dmg);
         if (tgt.def.abilities.some(a => /subtract 1 from the Damage/i.test(a.d))) dmg = Math.max(1, dmg - 1);
         dmgTotal += dmg;
         slainHere += this.applyDamage(tgt, [dmg], 0, g).slain;
@@ -4444,7 +4756,9 @@ class Game {
     if (!isMelee && !tgt.dead && tgt.owner !== this.activePlayer) {
       const grant = this.surgeGrant(tgt);
       const hurt = grant && (grant.onWound ? report.totalDamage > 0 : report.slain > 0);
-      if (hurt && !this.surgeMove(tgt, d6(this.rand) + grant.plus)) {
+      // a rule may fix the distance in place of the roll
+      const flat = (hurt && this.rules) ? ARMY_RULES.surgeFlat(this, tgt, att) : 0;
+      if (hurt && !this.surgeMove(tgt, flat || (d6(this.rand) + grant.plus))) {
         this.say('p' + tgt.owner, `<b>${tgt.name}</b> surges — ${grant.name} (21.02).`);
       }
     }
@@ -4474,10 +4788,14 @@ class Game {
       // attachment graph into the save and reintroduce the JSON cycle
       tgt.killedByUid = att.uid;
       if (typeof MISSION_ACTIONS !== 'undefined') MISSION_ACTIONS.onKill(this, att.owner, att);
+      if (this.rules) ARMY_RULES.onKill(this, att, tgt);
       tgt.diedOnObjective = this.objectives.some(o => this.overlapsArea(tgt, o.area));
       this.killLog[att.owner].push(tgt);
       this.say('kill', `<b>${tgt.name}</b> is destroyed!`);
     }
+    // a unit whose slain may strike before they fall
+    if (this.rules && isMelee && report.slain) ARMY_RULES.carnage(this, att, tgt, report.slain, opts);
+    if (this.rules && !isMelee) ARMY_RULES.afterShot(this, att, tgt);
     return report;
   }
 
@@ -4488,6 +4806,7 @@ class Game {
    */
   applyDamage(u, dmgRolls, mortal, group) {
     Game.ensureGroups(u);
+    const stood = this.rules ? u.groups.map(g => g.n) : null;      // models standing in each group, for 24.08
     let slain = 0;
     const fnp = u.def.fnp || 0;
     for (const raw of dmgRolls) {
@@ -4502,6 +4821,10 @@ class Game {
     }
     if (mortal) {
       let m = mortal;
+      if (this.rules) {
+        const f = Math.min(ARMY_RULES.fnpMortal(this, u, m) || 7, fnp || 7);
+        if (f <= 6) { let kept = 0; for (let i = 0; i < m; i++) if (d6(this.rand) < f) kept++; m = kept; }
+      }
       while (m > 0 && !u.dead) {
         const g = this.currentGroup(u); if (!g) break;
         const take = Math.min(m, g.cur);
@@ -4514,6 +4837,13 @@ class Game {
        removed. This is the only place a unit dies of damage, and syncUnit is
        static, so the hook belongs here rather than there. */
     if (u.dead && u.cargo && u.cargo.length) this.emergencyDisembark(u);
+    // 24.08 — after any emergency disembark, a destroyed model with Deadly Demise rolls for it
+    if (this.rules && slain) {
+      // a leader's models are their own group and keep their own datasheet
+      const fell = u.groups.map((g, i) => ({ n: stood[i] - g.n, g })).filter(x => x.n > 0).map(x => ({
+        n: x.n, leader: x.g.fromLeader || null, def: x.g.fromLeader ? ((u.leaders || []).find(l => l.uid === x.g.fromLeader) || {}).def : (u.baseDef || u.def) }));
+      ARMY_RULES.onDestroyed(this, u, fell);
+    }
     // 19.04 — and a leader whose last model has fallen stops granting anything
     this.refreshAttached(u);
     return { slain };
@@ -4539,13 +4869,22 @@ class Game {
   rollCharge(u) {
     if (!this.canCharge(u)) return { err: 'this unit cannot charge' };
     if (u.chargeRoll) return { err: 'this unit has already made its charge roll' };
-    const a = d6(this.rand), b = d6(this.rand);
+    let a = d6(this.rand), b = d6(this.rand);
+    u.chargeBonus = this.rules ? ARMY_RULES.chargeBonus(this, u) : 0;
     u.chargeDice = [a, b];
-    u.chargeRoll = a + b;
+    u.chargeRoll = a + b + u.chargeBonus;
     u.chargeAttempted = true;
+    if (this.rules) u.chargeRerolled = false;
+    if (this.rules && ARMY_RULES.chargeReroll(this, u) && !this.reachableChargeTargets(u).length) {
+      const was = a + b;
+      a = d6(this.rand); b = d6(this.rand);
+      u.chargeRerolled = true;                    // a die is never rolled a third time (15.02 checks this)
+      u.chargeDice = [a, b]; u.chargeRoll = a + b + u.chargeBonus;
+      this.say('p' + u.owner, `<b>${u.name}</b> re-rolls the charge (${was} reached nothing).`);
+    }
     const reach = this.reachableChargeTargets(u);
     this.say('p' + u.owner,
-      `<b>${u.name}</b> charge roll — <span class="dice">2D6 = ${a}+${b} = ${u.chargeRoll}"</span> — `
+      `<b>${u.name}</b> charge roll — <span class="dice">2D6 = ${a}+${b}${u.chargeBonus ? '+' + u.chargeBonus : ''} = ${u.chargeRoll}"</span> — `
       + (reach.length ? `can reach ${reach.map(t => t.name).join(', ')}`
                       : 'nothing is within that distance'));
     return { roll: u.chargeRoll, a, b, reachable: reach };
@@ -4657,6 +4996,7 @@ class Game {
     this.say('p' + u.owner,
       `<b>${u.name}</b> charges ${targets.map(x => x.name).join(', ')} — `
       + `<span class="dice">${roll}" covers ${need.toFixed(1)}"</span> — <b>SUCCESS</b>`);
+    if (this.rules) ARMY_RULES.onCharge(this, u, targets);
     return { ok: true, roll, need, a: u.chargeDice[0], b: u.chargeDice[1] };
   }
 
@@ -4820,9 +5160,11 @@ class Game {
     const u = ctx.unit, t = ctx.target;
     switch (id) {
       case 'reroll': {                                        // 15.02
+        if (this.rules && ((u.chargeRoll && u.chargeRerolled) || (!u.chargeRoll && u.advanceRoll && u.advanceRerolled)))
+          return 'that roll has already been re-rolled';
         if (u.chargeRoll) {
           const a = d6(this.rand), b = d6(this.rand);
-          u.chargeDice = [a, b]; u.chargeRoll = a + b - (u.skies ? Game.SKIES_COST : 0);
+          u.chargeDice = [a, b]; u.chargeRoll = a + b + (u.chargeBonus || 0) - (u.skies ? Game.SKIES_COST : 0);
           this.say('p' + player, `<b>${u.name}</b> re-rolls the charge — <span class="dice">${a}+${b}</span> = ${u.chargeRoll}"`);
         } else if (u.advanceRoll) {
           u.advanceRoll = d6(this.rand);
@@ -4947,6 +5289,11 @@ class Game {
       primarySlugs: (this.primary || []).map(m => (m && m.slug) || null),
       missionState: (typeof MISSION_ACTIONS !== 'undefined') ? MISSION_ACTIONS.pack(this) : null,
       secState: this.secState || null,
+      rules: this.rules || null,
+      slate: this.slate || null,       // the rules update in force, for the same reason as `sight` below
+      /* The count of turns played. Hidden (13.09) and every army rule that lasts "until the end of
+         the next turn" are stamped with it, so a battle loaded without it forgot how old they were. */
+      turnNo: this.turnNo || 0,
       phase: this.phase, activePlayer: this.activePlayer, firstPlayer: this.firstPlayer,
       deployTurn: this.deployTurn, log: this.log, gameOver: this.gameOver,
       /* 12.04 alternation state. Leaving this out made a battle saved during the
@@ -4960,6 +5307,8 @@ class Game {
          middle of a replay silently forks it. */
       seed: this.seed,
       rngState: (this.rand && this.rand.getState) ? this.rand.getState() : null,
+      // the sight rule in force, so a resumed battle is not quietly played under the other one
+      sight: this.sightRule(),
       /* The secondary DECK, not just the hand. deserialise used to rebuild it as
          `[SECONDARIES.slice(), SECONDARIES.slice()]` -- unshuffled and full --
          so resuming a battle silently reset which cards were left and in what
@@ -5021,6 +5370,9 @@ class Game {
               ? PRIMARY.data.missions[slug] : null);
     if (typeof MISSION_ACTIONS !== 'undefined') MISSION_ACTIONS.unpack(g, s.missionState);
     g.secState = s.secState || [null, null];
+    g.rules = s.rules || null;
+    g.slate = s.slate || null;
+    g.turnNo = s.turnNo || 0;
     g.secLog = [[], []];
     g.actionsThisPhase = [[], []];
     g.actionsThisTurn = [[], []];

@@ -45,7 +45,7 @@ Implemented weapon keywords: `Assault`, `Heavy`, `Rapid Fire X`, `Torrent`, `Pis
 Core abilities: `Fights First`, `Feel No Pain X+`, `Stealth`, `Scouts X"`, `Infiltrators`,
 `Deep Strike`, `Leader`. These are read from the datasheet's **ability text**, so datasheet
 pollution silently changes the game — a Crusade Battle Trait leak once gave 814 of 1,524
-datasheets a free Scouts 9″. `Lone Operative` and `Deadly Demise` are **not** implemented.
+datasheets a free Scouts 9″. `Lone Operative` is **not** implemented; `Deadly Demise` is played with army rules at the second level (below).
 
 All three pre-battle abilities are now *played*, not merely stored. `Scouts X"` runs
 automatically in the Resolve Pre-battle Abilities step; **INFILTRATORS** (24.20) may set up
@@ -132,6 +132,129 @@ battle round 2; your two secondary cards score and are replaced when completed.
 Click a unit to select it, then click the board (to move) or a highlighted enemy (to
 shoot / charge / fight). Toggles for line-of-sight rays, range rings and a 6″ grid sit
 at the bottom-left of the board.
+
+### The 3D table
+
+**3D** in the same toolbar swaps the canvas for the same battle in three dimensions, and **2D**
+swaps it back. It is a second view, not a second game: selection, valid targets, the move
+preview, range rings, sight lines and the ruler are the canvas's own state drawn again, and a
+click is handed to the same code as a click on the canvas. Anything you can do flat you can do in
+3D, and a move made in one is the same engine call as a move made in the other.
+
+| Mouse | Does |
+|---|---|
+| click | what a click on the flat board does: select, place, move, target |
+| drag | turn the table |
+| right-drag | slide it |
+| wheel | zoom |
+
+**Table**, **Top**, **P1 side** and **P2 side** put the camera on a bearing with the whole table
+in view. **Eye level** stands it where the selected unit stands, 1.7″ above whatever the unit is
+on, looking at the nearest enemy; turn from there to look at whatever you are asking about. The
+unit itself is not drawn while the camera is behind its eyes, and comes back when you wheel out
+or press a preset. Name tags show through walls, so you can tell where an enemy is; its figure
+does not, which is the point. It is a way to look, not a ruling — the LOS toggle asks the engine.
+
+What it draws, and what that is worth:
+
+- **Heights are the engine's.** A dense feature stands at `Game.featureHeight` (5″), an upper
+  floor is drawn where `Game.decksOf` puts one, at 3″, and a barricade at 2″. Nothing in the view
+  decides a height, so a wall that looks tall enough to hide a unit is one `hasLos` treats that
+  way. Those numbers are still a convention — no card prints a height — and are recorded as one
+  in the constants block at the top of `js/engine.js` and in `docs/GLIDEPATH.md`'s ledger.
+- **Upper floors are see-through**, because a solid one hid every unit on the ground beneath it.
+- **Window openings and broken wall tops are paint.** They are a fixed pattern on the texture,
+  not data. A gap in a wall here says nothing about sight: ask the LOS toggle, which asks the
+  engine.
+- **Models are the engine's derived positions** (`Game.modelPoints`) on bases of the datasheet's
+  diameter, so a unit in Line is drawn as a line. The figures are generic shapes chosen by
+  keyword — a trooper, a rider, a walker, a tank. They are not the miniatures.
+
+It needs `serve.py` (a browser will not load a module from a page opened as a file; the button
+says so and the flat board carries on) and WebGL. It is the one part of the repo with a
+third-party dependency: three.js, vendored in `vendor/` under its MIT licence and fetched only
+when the button is first pressed. The engine, the AI, the tools and the tests do not touch it.
+
+### Watching the AI play
+
+The app is hotseat, and until now `js/ai.js` only ever played headless. **AI phase** plays the
+current phase for *both* players through `AI.playPhase` and moves the game on; **AI auto** keeps
+doing that every 0.9 s until you pause it, the battle ends, or you leave the screen. During
+deployment, AI phase sets up everything not yet on the table. Undo takes back a whole AI phase.
+
+It is the same policy making the same calls as `tools/matchup.js` — `tests/steprun.js` holds a
+game stepped this way to the same score, board and dice as one run in a single call — so what
+you watch is a game the batch tools would have counted. To play *against* it, play your own
+phases by hand and press AI phase on the opponent's.
+
+Pressing either button on a recorded battle relabels both seats of the transcript `mixed`. The
+recorder hooks the engine, so the AI's decisions land on the tape, and a tape labelled `human`
+would have `tools/build_demos.js` cloning the AI.
+
+Two switches change what you watch. Both are off until you tick them, and both are remembered.
+
+- **AI stages**, beside the AI buttons. Off, the AI takes the best-scoring option in front of
+  it each phase. On, it also does three things a player does: a squad in a transport gets out
+  when a charge is in reach and rides until then; a melee unit stands just outside the enemy's
+  reach until it can strike first; and a melee unit in reserve arrives at the end of the
+  opponent's Movement phase by Rapid Ingress. It plays to the two secondary cards in its hand: a
+  square, an objective, a kill or an action is worth more when a card pays for it. It spends a
+  command point to re-roll a charge that was worth making and fell short. And it sets its units
+  up wholly inside the deployment zone, which is the rule (without the switch the AI sets its
+  forward units up on the front edge, half outside). It is `AI.CFG.pvp`, and it can be changed
+  in the middle of a battle; the set-up part only counts if it is ticked before the armies are
+  set up. `docs/GLIDEPATH.md` has what it does to results.
+
+  One more behaviour is built and is **not** part of this switch, because it loses games in
+  the simulator: `AI.CFG.deploy = true` in the browser console, before set-up, makes the AI put
+  its cheap units down first and its most valuable last and out of sight of the enemy's zone,
+  and choose its scout moves once it knows who has the first turn. It looks more like a
+  player's set-up. The ledger entry for 2027-01-01 (night) has why it is left off.
+- **Sight between models**, on Battle Setup. Off, the engine draws one sight line between unit
+  centres, as every earlier battle was played. On, sight is between models, one clear line is
+  enough, and only the models that can see the target fire (core rules 06.01, 13.10, 04.02).
+  The rule is fixed when the battle starts and is saved and recorded with it.
+- **Army rules**, on Battle Setup. Off, no army plays its own army rule, as in every earlier
+  battle. On, each army that has one plays it: World Eaters roll eight dice at the start of
+  every battle round and spend them on up to two Blessings; Orks re-roll advances, shout their
+  war cry once and are riled up; Custodes ready their units each Command phase and spend that
+  on a ka'tah; Knights swear an oath before the battle; Space Marines choose a doctrine. The
+  detachment rules of the six lists in `data/chop/armies.json` are played with them. **The AI
+  makes every one of these choices, for both sides, including yours**, and the log says what
+  it chose; a picker for a human player is not built. `node tools/fx_report.js` lists what is
+  played and what is not.
+  The tick box also turns on the second level of this setting (`armyRules: 'full'`, `--rules full`
+  on the tools; `--rules written` is the first level alone): each list's detachment stratagems
+  that the module plays, the choices printed on datasheets and enhancements, and Deadly Demise
+  (24.08). They are paid for in Command points and chosen by the AI like the rest, one stratagem
+  on a unit in a phase (15.01). World Eaters have all nine of theirs and most of their datasheet
+  rules; the Knights, Space Marines, Custodes and Orks lists have between four and
+  six each. `node tools/fx_report.js` says which, and the ledger what the rest would change.
+  **Ask me for** (next to the tick box) puts you in front of one side's choices, or both: a
+  stratagem or an ability becomes an OK / Cancel box, a list (which Blessings, which enemy unit)
+  becomes a numbered prompt, and each says what the AI would have done. Leave it on "neither side"
+  and the AI answers for both. Which dice of a Blessings roll to roll again stays with the AI.
+  With army rules on, a list that names its Warlord also earns that Warlord's Command point:
+  one at the start of each battle round while the Warlord is not destroyed, if its datasheet
+  carries the ability (Strategic Commander, or a codex's own name for it).
+- **The 3D figures.** On the 3D table every unit is drawn as a figure built from its datasheet:
+  its keywords say what kind of thing it is, its base how big, its Toughness and Save how
+  heavily built, and the names of its weapons what it holds. A squad is drawn with the weapon
+  most of it carries, and the model or two with a special weapon is drawn with that. Colours
+  follow the faction; the ring on every base is the owner's colour. The figures are original
+  and generic: none is a copy of a miniature. `models.html` shows every one of them, under each
+  datasheet's name when `data/chop/armies.json` is present (`?army=chop` for one list).
+- **Layout cards.** The engine plays on whatever `data/missions/layouts.json` holds. Two tools
+  build it: `tools/build_layouts.py` from this project's own hand-measured cards
+  (`layouts/*.layout`), and `tools/ec_layouts.py --from FILE` from a polygon transcription of a
+  later set of cards. Neither the cards nor the built file is in the repository. On the tools,
+  `--boards pairing` plays a matchup on the three cards its two Force Dispositions are dealt.
+- **December 2026 rules**, on Battle Setup. Off, the core rules are the rulebook as it launched,
+  as in every earlier battle. On, they are read at the 9 December 2026 update: Infantry, Beasts
+  and Swarms can be hidden in a terrain area that has light terrain, not only dense; and a
+  weapon that ignores cover does nothing to a unit with Stealth. The setting is remembered and
+  is saved with the battle. On the tools it is `--slate dec2026`. What else that update changed,
+  and what the engine already did or does not play, is in the ledger (`docs/GLIDEPATH.md`).
 
 ## The Army Builder
 
@@ -322,6 +445,12 @@ The compendium needs `serve.py` (or any static server): a page opened straight o
 is not allowed to `fetch` the data files.
 
 ## Pre-made top lists
+
+Battle Setup's **Top lists** also offers every army in `data/chop/armies.json` when that file is
+present, marked `pack`. That is the file `tools/matchup.js` and `tools/fx_report.js` read —
+engine-format datasheets and the armies that name them, built outside the compendium — so the
+lists that could only be played headless can be put on the table. It is gitignored like the rest
+of `data/`; without it the picker is unchanged.
 
 **Army Builder → Pre-made top lists** loads a real undefeated tournament list straight into a
 slot, so you can get to a battle without building an army first. Two by default — one shooting,
@@ -992,6 +1121,10 @@ Closing a conformance item means grepping `js/ai.js`, `js/ui.js` and `js/env.js`
 ## Looking at the board, and checking the engine against itself
 
 Two tools that are not part of the game and are worth knowing about.
+
+(The battle screen now has a 3D view of its own — see *The 3D table* under Controls. That one
+shows a game in progress; this one is still the quickest way to look at a layout with nothing on
+it.)
 
 **`preview3d.html`** — open `http://127.0.0.1:8731/preview3d.html` with the server running. A
 pivotable table: drag to pivot, right-drag or shift-drag to pan, wheel to zoom, and a dropdown

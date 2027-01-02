@@ -71,6 +71,12 @@ class Renderer {
     // border
     c.strokeStyle = '#4a5563'; c.lineWidth = 2;
     c.strokeRect(this.X(0), this.Y(0), this.S(g.w), this.S(g.h));
+
+    /* Everything that changes what the board shows ends in a draw() -- a click,
+       a hover, an undo, a phase -- so this is the one place a second view of the
+       same state can be told to catch up. The 3D table (js/view3d.js) hangs off
+       it rather than off each of the thirty-odd call sites. */
+    if (this.onDraw) this.onDraw();
   }
 
   drawFelt() {
@@ -395,8 +401,12 @@ class Renderer {
     c.restore();
   }
 
-  unitAt(px, py) {
-    const b = this.toBoard(px, py);
+  /* The two hit tests take a BOARD position, in inches, and the pixel forms are
+     that plus toBoard(). The 3D view has no X()/Y() to invert -- it finds its
+     board position by casting a ray at the table -- so the question has to be
+     askable without a canvas pixel. */
+  unitAt(px, py) { return this.unitAtBoard(this.toBoard(px, py)); }
+  unitAtBoard(b) {
     let best = null, bd = Infinity;
     this.g.units.forEach(u => {
       if (u.dead || !u.deployed) return;
@@ -405,8 +415,8 @@ class Renderer {
     });
     return best;
   }
-  objectiveAt(px, py) {
-    const b = this.toBoard(px, py);
+  objectiveAt(px, py) { return this.objectiveAtBoard(this.toBoard(px, py)); }
+  objectiveAtBoard(b) {
     return this.g.objectives.find(o => pointInPoly(b, rectPoly(o.area)));
   }
 }
