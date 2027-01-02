@@ -934,11 +934,11 @@ const AI = (() => {
           if (see) s -= Math.min(shot * see / rw, 1) * worth * 0.42 * risk;
         }
         if (fights(g, e) && (!melee || tempo === false)) {
-          const back = setupDamage(g, e, u, true), their = reachOdds(gp, e.def.m || 6);
+          const back = setupDamage(g, e, u, true), their = reachOdds(gp, moveOf(g, e));
           if (back && their) s -= Math.min(back / rw, 1) * worth * their * STAGE_RISK * risk;
         }
         if (melee && tempo === true) {
-          const out = setupDamage(g, u, e, true), mine = reachOdds(gp, u.def.m || 6);
+          const out = setupDamage(g, u, e, true), mine = reachOdds(gp, moveOf(g, u));
           if (out && mine) s += Math.min(out / Math.max(1, remainingWounds(e)), 1) * killValue(g, e) * mine * 0.8;
         }
       }
@@ -1054,7 +1054,7 @@ const AI = (() => {
           for (const e of T.foes) {
             const dm = cargoMelee(g, T, c, e);
             if (!dm) continue;
-            const odds = reachOdds(Math.max(0, g.gap(u, e) - DISEMBARK), c.def.m || 6);
+            const odds = reachOdds(Math.max(0, g.gap(u, e) - DISEMBARK), moveOf(g, c));
             if (odds) s += Math.min(dm / Math.max(1, remainingWounds(e)), 1) * killValue(g, e) * odds * 0.5;
           }
         }
@@ -1073,12 +1073,12 @@ const AI = (() => {
           if (dm) {
             const worth = Math.min(dm / Math.max(1, remainingWounds(e)), 1) * killValue(g, e);
             if (now) s += worth * now * 0.8;
-            const next = reachOdds(gp, u.def.m || 6);
+            const next = reachOdds(gp, moveOf(g, u));
             if (next > now) s += worth * (next - now) * 0.8 * STAGE_NEXT;
           }
           const back = look(T.incomingMelee, e, u);
           if (back) {
-            const their = reachOdds(gp, e.def.m || 6);
+            const their = reachOdds(gp, moveOf(g, e));
             if (their) s -= Math.min(back / Math.max(1, remainingWounds(u)), 1) * killValue(g, u) * their * (1 - now) * STAGE_RISK;
           }
         }
@@ -1105,7 +1105,7 @@ const AI = (() => {
           const gp = g.gap(u, e);
           let odds;
           if (far) {
-            odds = reachOdds(gp, e.def.m || 6);       // H6: it moves, then it charges
+            odds = reachOdds(gp, moveOf(g, e));       // H6: it moves, then it charges
             if (!odds) continue;
           } else {
             if (gp > 12) continue;
@@ -1224,7 +1224,7 @@ const AI = (() => {
       let best = null;
       for (const e of foes) {
         const gp = Math.max(0, g.gap(from, e) - lift), engaged = !carrier && gp <= ((typeof Game !== 'undefined' && Game.ENGAGEMENT_RANGE) || 2);
-        const pf = engaged ? 1 : reachOdds(gp, u.def.m || 6);
+        const pf = engaged ? 1 : reachOdds(gp, moveOf(g, u));
         if (pf <= 0) continue;
         const v = pf * killValue(g, e);
         if (!best || v > best.v) best = { v, u, e, gp, pf, engaged };
@@ -1247,7 +1247,7 @@ const AI = (() => {
     B.active = ids;
     try {
       for (const x of pros) {
-        const pf = (ids.includes('bloodlust') && !x.engaged) ? reachOdds(Math.max(0, x.gp - 1), x.u.def.m || 6) : x.pf;
+        const pf = (ids.includes('bloodlust') && !x.engaged) ? reachOdds(Math.max(0, x.gp - 1), moveOf(g, x.u)) : x.pf;
         v += pf * killOdds(g, x.u, x.e, true) * killValue(g, x.e);
       }
       if (ids.includes('carnage')) {
@@ -1259,7 +1259,7 @@ const AI = (() => {
           let worst = 0;
           for (const e of g.live(1 - p)) {
             if (!fights(g, e)) continue;
-            const gp = g.gap(u, e), pe = gp <= 2 ? 1 : reachOdds(gp, e.def.m || 6);
+            const gp = g.gap(u, e), pe = gp <= 2 ? 1 : reachOdds(gp, moveOf(g, e));
             if (pe <= 0) continue;
             worst = Math.max(worst, pe * killFrac(g, e, u, true) * 0.5 * 0.5 * killFrac(g, u, e, true) * killValue(g, e));
           }
@@ -1325,7 +1325,7 @@ const AI = (() => {
   function advanceGain(g, u) {
     if (g.isEngaged(u) || !fights(g, u)) return 0;
     let best = 0;
-    const m = u.def.m || 6;
+    const m = moveOf(g, u);
     for (const e of g.live(1 - u.owner)) {
       const gp = g.gap(u, e);
       best = Math.max(best, reachOdds(Math.max(0, gp - 3.5), m) - reachOdds(gp, m));
@@ -1420,7 +1420,7 @@ const AI = (() => {
     if (can('assault') && charge >= 0.8) return 'assault';
     const short = mine.filter(u => !g.isEngaged(u) && !fights(g, u) && reach(u) > 0 && (() => {
       const near = Math.min(...g.live(1 - p).map(e => g.gap(u, e)).concat([99]));
-      return near > reach(u) + (u.def.m || 6) && near <= reach(u) + (u.def.m || 6) + 3.5;
+      return near > reach(u) + moveOf(g, u) && near <= reach(u) + moveOf(g, u) + 3.5;
     })());
     if (can('devastator') && short.length >= 2) return 'devastator';
     return null;
@@ -1430,6 +1430,11 @@ const AI = (() => {
      Small, stated rules rather than a search: each says when the thing is worth its Command
      points. One point is kept back for a re-roll until the fourth battle round, when there is
      little left to save it for. */
+  /* The Move a unit really has. A rule can change it (a lord whose unit keeps his pace), and the
+     planner has to reckon with the same number the mover uses, or it stages a unit for a charge it
+     thinks is out of reach and walks it 2" too far. Only at the second level of army rules, so
+     every earlier run plays as it did. */
+  function moveOf(g, u) { return (u.def.m || 6) + ((RULES_ON(g) && g.rules.full) ? ARMY_RULES.moveBonus(g, u) : 0); }
   const spare = (g, p, cost) => (g.cp[p] || 0) - cost >= (g.round >= 4 ? 0 : 1);
   const woundsLeft = u => (u.models || 1) * ((u.def && u.def.w) || 1);
   const bigPrize = u => !!u && (u.def.kw.includes("CHARACTER") || u.def.kw.includes("MONSTER") || u.def.kw.includes("VEHICLE"));
@@ -1451,7 +1456,7 @@ const AI = (() => {
     if (q.id === 'skulls') return spare(g, p, 1) && g.round <= 5;
     if (q.id === 'offering') return spare(g, p, 1) && g.round >= 2;
     // an advance that still ends in a charge: only when a normal move would not have got there
-    if (q.id === 'frenzy') return spare(g, p, 1) && q.need > (u.def.m || 6) + 6 && q.need <= (u.def.m || 6) + 3.5 + 9;
+    if (q.id === 'frenzy') return spare(g, p, 1) && q.need > moveOf(g, u) + 6 && q.need <= moveOf(g, u) + 3.5 + 9;
     // a surge of 8" in place of D6+2": when the extra reach is what puts a charge on next turn
     if (q.id === 'bwrath') return spare(g, p, 1) && q.need >= 6 && q.need <= 20;
     if (q.id === 'scorn') return spare(g, p, 1) && q.mortals >= 2 && (bigPrize(u) || q.mortals * 2 >= woundsLeft(u));
@@ -1512,7 +1517,7 @@ const AI = (() => {
     }
     if (q.id === 'arch') {                       // once a battle: the turn the unit will reach a fight
       const near = foes.reduce((m, e) => Math.min(m, g.gap(u, e)), 99);
-      return g.isEngaged(u) || near <= ((u.def.m || 6) + 7.5) || (g.round >= 4 && near <= 24);
+      return g.isEngaged(u) || near <= (moveOf(g, u) + 7.5) || (g.round >= 4 && near <= 24);
     }
     return true;
   }
@@ -1824,7 +1829,7 @@ const AI = (() => {
         s += Math.min(30, zoneGap(g, x, y, g.zones[1 - p])) * 0.25;
         for (const e of g.live(1 - p)) {
           if (!isMeleeUnit(g, e)) continue;
-          s -= 6 * reachOdds(g.gap(u, e), e.def.m || 6);
+          s -= 6 * reachOdds(g.gap(u, e), moveOf(g, e));
         }
       }
       if (g.areasContaining(u, false).length) s += 2.5;      // cover / obscuring
@@ -2139,13 +2144,13 @@ const AI = (() => {
       if (u.owner !== p || u.dead || u.merged || !u.embarkedIn) continue;
       const mode = g.disembarkMode(u);
       if (!mode || mode === 'combat') continue;
-      const t = u.embarkedIn, melee = fights(g, u), walk = mode === 'tactical' ? (u.def.m || 6) : 0;
+      const t = u.embarkedIn, melee = fights(g, u), walk = mode === 'tactical' ? moveOf(g, u) : 0;
 
       let aim = null;
       if (melee) {
         if (mode === 'tactical') {
           for (const e of foes) {
-            const odds = reachOdds(Math.max(0, g.gap(t, e) - DISEMBARK), u.def.m || 6);
+            const odds = reachOdds(Math.max(0, g.gap(t, e) - DISEMBARK), moveOf(g, u));
             if (odds < 0.5) continue;
             const out = safeDamage(g, u, e, g.meleeLoadout(u, null, e), true);
             const back = safeDamage(g, e, u, g.meleeLoadout(e, null, u), true);
@@ -2225,7 +2230,7 @@ const AI = (() => {
         try {
           for (const e of foes) {
             const gp = g.gap(u, e);
-            const mine = reachOdds(gp, u.def.m || 6);
+            const mine = reachOdds(gp, moveOf(g, u));
             if (mine && out.get(e)) s += Math.min(out.get(e) / Math.max(1, remainingWounds(e)), 1) * killValue(g, e) * mine;
             // they still have this turn's Shooting and Charge phases, and it is standing 8" away
             const need = Math.ceil(gp - ((typeof Game !== 'undefined' && Game.ENGAGEMENT_RANGE) || 2));

@@ -3086,3 +3086,35 @@ Moment Shackle, the Shield-Captain's two once-a-battle abilities, the Prosecutor
 Execution, the Runtherds' That'll Learn Ya, and fourteen on the Iron Hands list (Feirros, Caanok
 Var, the Techmarine, the Librarian, the Incursors' mine and auspex, the Eliminators' ammunition,
 the Invictor and the Thunderstrike). The Iron Hands number is the one these would move most.
+
+### A faster unit, a worse result: Aggressive Advance
+
+The Lord on Juggernaut gives the unit he leads a Move of 10". In Chop that is a squad of Khorne
+Berzerkers that otherwise moves 8". It is played now (the part about moving through terrain is
+not), and it was measured three ways because the first result looked wrong.
+
+| Same seeds, four lists that are not the mirror | Chop wins | Opponents' margin, paired |
+|---|---|---|
+| Before (the entry above) | 191 of 240, 80% [74, 84] | |
+| The AI's planner made to read a unit's real Move, rule off | 191 of 240, 80% [74, 84] | -0.03 [-0.30, +0.25] |
+| The rule on as well | 177 of 240, 74% [68, 79] | +5.5 [+1.9, +9.1] |
+
+- The first run with the rule had the planner still reckoning charges from the printed Move of 8"
+  while the mover used 10". That run was worse again (164 of 240) and is not in the table: it
+  measured a disagreement inside the AI, not the rule. `js/ai.js` now reads one number, `moveOf`,
+  in the seventeen places it used the printed Move, at the second level of army rules only.
+- Fixing the planner changed nothing by itself. So the second row is a clean "before".
+- **The rule costs Chop about 5 VP a game as the AI plays it.** By list: Iron Hands 93% to 85%,
+  Knights 63% to 51%, Orks and Custodes unchanged. In the mirror, where it meets another melee
+  army, the same unit being faster helped (52% to 60%).
+
+**Reading.** A rule cannot make a list worse; a pilot can. The likeliest story is that 2" more
+Move takes that squad out ahead of the units it used to arrive with, into guns and Knights, a turn
+before anything is there to follow it up. That is a guess: I did not trace the squad through the
+games, and until somebody does it should be read as "the AI mishandles a fast unit", which is
+the same weakness the ledger already records for the Custodes bikes. The number at this commit is
+74% [68, 79], and 3.1 VP a game [-7.1, +0.9] better for Chop than with no stratagems at all.
+
+At this commit, each matchup on its own three December cards, 60 games: Iron Hands 51-9 (85%),
+Custodes 59-1 (98%), Knights 30-29-1 (51%), Orks 37-22-1 (63%), the World Eaters mirror 35-23-2
+(60%).

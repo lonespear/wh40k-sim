@@ -316,6 +316,15 @@ console.log('== a lord who brings his own back; a champion who kills his own, an
   g2.applyDamage(k2, [], 99); dice(g2, 5); R.endPhase(g2);
   ok(!k2.dead && k2.models === 1 && wounds(k2) === 3 && !g2.isEngaged(k2), 'on a 2+ he stands again with 3 wounds, clear of Engagement Range');
 }
+{
+  const RIDER = D({ id: 'rd', name: 'Rider', models: 1, w: 6, m: 10, weapons: [AXE], kw: WE.concat('CHARACTER'), abilities: [BK, A('Leader'), A('Aggressive Advance')] });
+  const g = game([ZERK, RIDER, ZERK2], [FOE], { leads: { 1: 0 } });
+  const h = g.units.find(u => u.owner === 0 && !u.merged && u.leaders && u.leaders.length), z2 = unit(g, 'More Zerks', 0);
+  ok(R.moveBonus(g, h) === 4 && R.moveBonus(g, z2) === 0, 'Aggressive Advance: a unit of Move 6 led by the rider moves 10", and only that unit');
+  const kg = Game.ensureGroups(h).find(x => x.fromLeader);
+  g.cp[0] = 0; g.applyDamage(h, [99], 0, kg);
+  ok(R.moveBonus(g, h) === 0, 'until the rider falls');
+}
 console.log('== a war engine that answers an arrival; the primarch\'s aura ==');
 {
   const g = game([ENGINE], [SOFT, FOE], { chooser: (gg, p, q) => q.options ? q.options[0] : true });

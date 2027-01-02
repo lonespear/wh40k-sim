@@ -901,6 +901,8 @@ const ARMY_RULES = (() => {
     let m = 0;
     if (quality(g, u, 'eager')) m += 2;
     if (inKatah(g, u, 'calistus') && det(g, u.owner, 'solar watch')) m += 2;
+    // a unit led by a lord whose mount sets the pace moves at 10"
+    if (g.rules.full && u.leaders && u.leaders.length && named(u, 'aggressive advance') && (u.def.m || 0) < 10) m += 10 - u.def.m;
     return m;
   }
   const pileMax = (g, u, base) => (g.rules && blessed(g, u, 'invigoration')) ? Math.max(base, 6) : base;
@@ -1118,6 +1120,7 @@ const ARMY_RULES = (() => {
     "berzerker's wrath": "1 CP when Khorne Berzerkers surge after being shot: 8\" in place of D6+2\"",
     'scorn the witch': '1 CP when a champion\'s unit suffers mortal wounds: Feel No Pain 4+ against them this phase',
     'punish the craven': "1 CP when an enemy unit falls back from a champion's unit: it must make a desperate escape, at -1 to its hazard rolls if battle-shocked",
+    'aggressive advance': 'the unit the lord leads has a Move of 10" (moving through terrain is not played)',
     'the betrayer': 'at the end of its own Charge phase, unengaged and with a bodyguard left: a Leadership roll, and a bodyguard model destroyed if it fails',
     'berzerker frenzy': 'the first time the model is destroyed it is set back up at the end of the phase on a 2+, with 3 wounds',
     'rage eternal': 'one destroyed bodyguard model returns to the unit each Command phase while the lord leads it',
