@@ -1853,24 +1853,34 @@ const AI = (() => {
       }
       // resolve the hardest hitter first — it may remove models before they swing
       let best = null;
-      for (const u of able) {
-        /* 12.06 — a unit that is eligible to fight but is NOT engaged makes an
-           overrun fight, which grants an extra pile-in first. That is how a unit
-           whose charge target died reaches a new enemy instead of standing idle. */
-        if (!g.engagedWith(u).length && g.canOverrun(u)) g.overrunPileIn(u);
+      const weigh = u => {
         const foes = g.engagedWith(u);
         const mw = foes.length ? g.meleeLoadout(u, null) : [];
-        if (!mw.length) continue;
+        if (!mw.length) return;
         for (const t of foes) {
           const dm = damage(g, u, t, mw, true);
           const v = Math.min(dm / Math.max(1, remainingWounds(t)), 1) * killValue(g, t);
           if (!best || v > best.v) best = { v, u, t, mw };
         }
-      }
+      };
+      for (const u of able) weigh(u);
       if (!best) {
-        // eligible but with nothing to swing at — spend the activation
-        g.markFought(able[0]);
-        continue;
+        /* 12.06 — a unit that is eligible to fight but is NOT engaged makes an overrun fight,
+           which grants an extra pile-in first. That is how a unit whose charge target died
+           reaches a new enemy instead of standing idle. The pile-in belongs to that unit's
+           fight: it is made when the unit is selected, one unit at a time. The AI used to move
+           every such unit while it was still weighing which to select, ahead of fights the
+           other player had yet to make. */
+        const runner = able.find(u => !g.engagedWith(u).length && g.canOverrun(u));
+        if (runner) {
+          g.overrunPileIn(runner);
+          weigh(runner);
+          if (!best) { g.markFought(runner); continue; }
+        } else {
+          // eligible but with nothing to swing at — spend the activation
+          g.markFought(able[0]);
+          continue;
+        }
       }
       g.resolveAttacks(best.u, best.t, best.mw, true);
       g.markFought(best.u);          // hands the sequence to the opponent

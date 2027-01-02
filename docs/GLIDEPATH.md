@@ -3257,3 +3257,25 @@ does whenever the AI moves differently; the note in that file has the history. 5
 games used for the table, Chop against the Orks went from 10-1 to 6-6. Twelve games is not a
 measurement, and no win rate in this ledger from before today should be compared with one after.
 The full table will be re-run when the sequence work stops changing the game.
+
+### The order, written down and watched
+
+- **`docs/SEQUENCE.md`** is new: the sequence of a battle as the engine plays it, step by step,
+  with the rule each step comes from, the function that does it and the test that holds it, and
+  a list of where a battle here is still not a battle at a table. It is meant to be read against
+  the rulebook by someone who plays.
+- **`tests/sequencerun.js`** (13 assertions) watches four whole battles through the engine calls
+  they are made of and checks the order: five rounds and ten turns with the same player first;
+  the five phases in order; Core CP for both players each Command phase and battle-shock after
+  it; one move a unit in its own Movement phase; units shooting one at a time; a charge rolled
+  before it is moved; every pile-in before the first fight and every consolidation after the
+  last; the fights-first step before the rest; primaries scored only as a Command phase or a
+  turn ends; and the same seed giving the same list of calls twice.
+- It found one thing on its first run. **12.06: the AI made every overrun pile-in while it was
+  still weighing which unit to select**, so several units moved before any of them fought and
+  before fights the other player had yet to make. An overrun pile-in is now made when its unit is
+  selected, one unit at a time. The test fails on the old code and passes on the new.
+- Scout moves were resolved seat 0 first, whoever had the first turn. The player with the first
+  turn now goes first.
+
+53 fast suites pass.

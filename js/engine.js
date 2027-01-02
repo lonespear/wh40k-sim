@@ -4014,7 +4014,9 @@ class Game {
    * all, and "forward, onto the nearest objective" is what a scout move is for.
    */
   resolveScoutMoves() {
-    for (const p of [0, 1]) {
+    // the player with the first turn resolves theirs first; it was always seat 0
+    const first = this.firstPlayer === 1 ? 1 : 0;
+    for (const p of [first, 1 - first]) {
       for (const u of this.units) {
         if (u.owner !== p || !this.canScout(u)) continue;
         /* A driver may choose where a unit scouts to (js/ai.js does, under `deploy`):
